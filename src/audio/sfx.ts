@@ -13,6 +13,7 @@
  * Times are seconds, frequencies are Hz before the caller's pitch.
  */
 import type { SfxId } from '../core/contracts';
+import { cheer, claps } from './people';
 import {
   hiss,
   hz,
@@ -62,6 +63,8 @@ const FANFARE_RUN = [G4, C5, E5, G5];
 const FANFARE_CHORD = [C5, E5, G5, C6];
 const SUCCESS_NOTES = [D5, FS5, A5];
 const SPARKLE_NOTES = [E6, GS6, B6, E7];
+/** When one person claps during a cheer, seconds. Filled in anew for each person. */
+const CHEER_CLAPS = [0, 0, 0, 0, 0];
 
 /**
  * One blast of a referee's pea whistle: two close tones near 2.4 kHz that beat against
@@ -187,14 +190,15 @@ export const SFX: Record<SfxId, SfxDef> = {
     },
   },
 
-  /** Soft footfall: a dull puff of noise and a tiny thud. */
+  /** Soft footfall: a small thud, and just enough grit to say shoe. Heard all the time, so no hiss. */
   step: {
     gap: 0.09,
     prio: 1,
     vary: 0.12,
     build(v) {
-      hiss(v, 'bandpass', 650, 480, 0.9, 0, 0.05, 0.055, 0.003);
-      tone(v, 'triangle', 230, 165, 0, 0.035, 0.07, 0.003);
+      tone(v, 'sine', 430, 250, 0, 0.05, 0.1, 0.003);
+      tone(v, 'triangle', 250, 175, 0, 0.04, 0.06, 0.003);
+      hiss(v, 'bandpass', 560, 420, 1.6, 0, 0.03, 0.026, 0.003);
     },
   },
 
@@ -252,31 +256,21 @@ export const SFX: Record<SfxId, SfxDef> = {
     },
   },
 
-  /** A small crowd going up: two vowel bands of noise that open as it rises, and a few whoops. */
+  /**
+   * A small crowd going up: eight separate voices, "yeah" and "woo", that join, waver and
+   * fall away one by one, with a few of them clapping. Every pitch is drawn anew each time.
+   */
   crowd_cheer: {
     gap: 0.5,
     prio: 3,
     vary: 0,
     build(v) {
-      const rough = vGain(v, 1);
-      rough.connect(v.out);
-      const end = v.t + 1.75;
-      const flutterA = vLfo(v, 7.3, v.t, end);
-      const depthA = vGain(v, 0.18);
-      flutterA.connect(depthA);
-      depthA.connect(rough.gain);
-      const flutterB = vLfo(v, 11.9, v.t, end);
-      const depthB = vGain(v, 0.1);
-      flutterB.connect(depthB);
-      depthB.connect(rough.gain);
-
-      wash(v, 'bandpass', 800, 1300, 1.6, 0, 0.28, 0.3, 1.05, 0.1, rough);
-      wash(v, 'bandpass', 1750, 2350, 2.0, 0.04, 0.3, 0.22, 0.9, 0.035, rough);
-
-      for (let i = 0; i < 3; i++) {
-        const f = rand(480, 680);
-        const at = 0.08 + i * 0.2 + rand(0, 0.08);
-        note(v, i === 2 ? 'triangle' : 'sine', f, f * rand(1.45, 1.75), at, 0.05, 0.05, 0.14, rand(0.02, 0.035));
+      cheer(v, 8, 0, 1.75, 0.115);
+      for (let person = 0; person < 2; person++) {
+        const beat = rand(0.17, 0.23);
+        const start = rand(0.3, 0.45);
+        for (let i = 0; i < CHEER_CLAPS.length; i++) CHEER_CLAPS[i] = start + i * beat + rand(-0.015, 0.015);
+        claps(v, CHEER_CLAPS, 0.26);
       }
     },
   },
@@ -370,7 +364,6 @@ export const SFX: Record<SfxId, SfxDef> = {
       }
       tone(v, 'sine', B6, B6, 0.25, 0.15, 0.04, 0.003);
       tone(v, 'sine', E7, E7, 0.3, 0.18, 0.04, 0.003);
-      hiss(v, 'bandpass', 3200, 3200, 3, 0, 0.3, 0.012, 0.05);
     },
   },
 

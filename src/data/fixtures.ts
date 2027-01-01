@@ -30,11 +30,13 @@ export const FIXTURES: Record<string, FixtureDef> = {
     opponent: {
       name: 'Adi',
       color: 0xffc21a,
-      members: [member('adi', 'striker', RECRUITS.adi.attributes, ['stepover'])],
+      // Easier to rob and to beat than the Adi who joins the team.
+      members: [member('adi', 'striker', { ...RECRUITS.adi.attributes, dribbling: 34, defending: 18 }, ['stepover'])],
     },
-    // The first match most players meet. At 0.3 an evenly matched AI stand-in for the
-    // user won 27% of 60 duels, at 0.1 it won 40% (scripts/match/ai-report.ts).
-    difficulty: 0.1,
+    // The first match most players meet, so Adi goes easy on them. Measured with a clumsy
+    // beginner on the stick, not with an AI: scripts/match/beginner.ts.
+    difficulty: 0,
+    ease: 0.85,
     targetGoals: 3,
     timeLimit: 150,
     xpWin: 90,

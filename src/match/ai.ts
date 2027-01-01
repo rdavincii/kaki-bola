@@ -391,6 +391,20 @@ export const AI = {
   W_PROBE_SIDE: 0.45,
   W_PROBE_RETREAT: 0.8,
 
+  /* ---- going easy on a newcomer (AiOptions.ease): each at ease 1, nothing at ease 0 ---- */
+  /** Share of full running speed kept on the ball, and off it. No sprinting with the ball. */
+  EASE_CARRY: 0.5,
+  EASE_RUN: 0.7,
+  /** Extra seconds on the ball before anything is done with it. */
+  EASE_TOUCH: 0.7,
+  /** No shot from further out than this, metres (the whole pitch at ease 0). */
+  EASE_SHOT_RANGE: 4.2,
+  /** Extra rest after a lunge, seconds, and how much surer of the ball a lunge must be. */
+  EASE_TACKLE_REST: 2.2,
+  EASE_TACKLE_NEED: 0.2,
+  /** Defends this far to one side of the line from ball to goal, metres: the other side is open. */
+  EASE_OPEN_SIDE: 1.8,
+
   /* ---- movement ---- */
   ARRIVE_STOP: 0.25,
   /** Stop sprinting below this stamina; start again above SPRINT_RESUME. */
@@ -607,12 +621,17 @@ export function createAi(opts: AiOptions): AiBrain {
   const team = opts.team;
   const lvl = clamp(opts.difficulty === opts.difficulty ? opts.difficulty : 0.5, 0, 1);
   const at = (p: Pair): number => p[0] + (p[1] - p[0]) * lvl;
+  const ease = clamp(opts.ease ?? 0, 0, 1);
+  const carryPace = 1 - (1 - AI.EASE_CARRY) * ease;
+  const runPace = 1 - (1 - AI.EASE_RUN) * ease;
+  /** Distance to goal beyond which an eased side does not shoot. */
+  const shotRange = ease > 0 ? AI.EASE_SHOT_RANGE + (1 - ease) * 12 : Infinity;
 
   /** The tuning pairs resolved for this brain's difficulty. */
   const K = {
     react: at(AI.REACT),
     think: at(AI.THINK),
-    firstTouch: at(AI.FIRST_TOUCH),
+    firstTouch: at(AI.FIRST_TOUCH) + AI.EASE_TOUCH * ease,
     shotMin: at(AI.SHOT_MIN),
     attackPatience: at(AI.ATTACK_PATIENCE),
     composure: at(AI.COMPOSURE),
@@ -639,13 +658,13 @@ export function createAi(opts: AiOptions): AiBrain {
     jockeyDist: at(AI.JOCKEY_DIST),
     pressLead: at(AI.PRESS_LEAD),
     pressSprintDist: at(AI.PRESS_SPRINT_DIST),
-    tackleNeed: at(AI.TACKLE_NEED),
+    tackleNeed: at(AI.TACKLE_NEED) + AI.EASE_TACKLE_NEED * ease,
     tackleMinEngage: at(AI.TACKLE_MIN_ENGAGE),
     oddsNoise: at(AI.ODDS_NOISE),
     patience: at(AI.PATIENCE),
     tackleMargin: at(AI.TACKLE_MARGIN),
-    tackleRest: at(AI.TACKLE_REST),
-    rash: at(AI.RASH),
+    tackleRest: at(AI.TACKLE_REST) + AI.EASE_TACKLE_REST * ease,
+    rash: at(AI.RASH) * (1 - ease),
     rashRange: at(AI.RASH_RANGE),
     readSkill: at(AI.READ_SKILL),
     coverFrac: at(AI.COVER_FRAC),
@@ -1763,8 +1782,15 @@ export function createAi(opts: AiOptions): AiBrain {
     // ...and is not walked back into their own goal: they hold a line and stand the carrier up.
     if (solo && L - stand < P.hold) stand = Math.max(AI.STAND_MIN, L - P.hold);
     if (stand > L - AI.JOCKEY_GOAL_GAP) stand = Math.max(0.4, L - AI.JOCKEY_GOAL_GAP);
-    const jx = cx + gx * stand;
-    const jz = cz + gz * stand;
+    let jx = cx + gx * stand;
+    let jz = cz + gz * stand;
+    if (ease > 0) {
+      // Stay on the side they are on already, so the gap does not jump about.
+      const across = (me.x - cx) * -gz + (me.z - cz) * gx;
+      const off = (across < 0 ? -1 : 1) * AI.EASE_OPEN_SIDE * ease;
+      jx -= gz * off;
+      jz += gx * off;
+    }
     // How far goal-side of the ball I am.
     const side = (me.x - cx) * gx + (me.z - cz) * gz;
     if (side < AI.BEATEN_MARGIN) {
@@ -2116,6 +2142,7 @@ export function createAi(opts: AiOptions): AiBrain {
     } else if (dist < AI.HOPEFUL_RANGE && K.hopeful > 0 && rand() < K.hopeful && Math.sin(me.facing) * P.sign > 0.3) {
       shoot = true;
     }
+    if (dist > shotRange) shoot = false;
     // A teammate with a much better chance gets it instead.
     if (shoot && PS.best !== null && PS.threat > guess + AI.SQUARE_IT && rand() < K.passWill) shoot = false;
 
@@ -2407,6 +2434,75 @@ export function createAi(opts: AiOptions): AiBrain {
     it.sprint = mem.dribSprint && mem.sprintOk;
   }
 
+  /** What this player does this tick, before any going easy. */
+  function choose(world: MatchWorld, me: MPlayer): PlayerIntent {
+    if (world !== bound) bind(world);
+    const mem = memOf(me);
+    const it = mem.intent;
+    it.action = null;
+    it.sprint = false;
+
+    if (me.stun > 0) {
+      it.moveX = 0;
+      it.moveZ = 0;
+      mem.held = 0;
+      mem.engage = 0;
+      return it;
+    }
+    if (me.hasBall) {
+      onBall(mem);
+      return it;
+    }
+    mem.held = 0;
+
+    if (me.activeSkill === 'rainbow') {
+      // Run through under the flick.
+      moveTo(mem, ball.x + ball.vx * 0.3, ball.z + ball.vz * 0.3, true, 0.1);
+      return it;
+    }
+
+    if (mem.lag > 0) {
+      // Still reacting: carry on with what they were doing, unless the ball is at their feet.
+      if (S.owner === null && ball.y < T.PICKUP_HEIGHT && hyp(ball.x - me.x, ball.z - me.z) < AI.REFLEX_RADIUS) {
+        moveTo(mem, ball.x, ball.z, false, 0.1);
+      } else {
+        moveTo(mem, mem.tx, mem.tz, mem.tSprint, 0.8);
+      }
+      return it;
+    }
+
+    switch (mem.role) {
+      case ROLE_CHASE:
+        chase(mem);
+        break;
+      case ROLE_PRESS:
+        press(mem);
+        break;
+      case ROLE_COVER:
+        cover(mem);
+        break;
+      case ROLE_MARK:
+        markMan(mem);
+        break;
+      case ROLE_FWD:
+      case ROLE_BACK:
+        support(mem);
+        break;
+      default:
+        moveTo(mem, me.homeX, me.homeZ, false, 1);
+    }
+    return it;
+  }
+
+  /** An eased side never sprints with the ball and runs below its top speed. */
+  function slowDown(me: MPlayer, it: PlayerIntent): PlayerIntent {
+    const pace = me.hasBall ? carryPace : runPace;
+    it.moveX *= pace;
+    it.moveZ *= pace;
+    if (me.hasBall || ease >= 0.5) it.sprint = false;
+    return it;
+  }
+
   /* ================================================================ */
   /* The AiBrain                                                      */
   /* ================================================================ */
@@ -2500,62 +2596,8 @@ export function createAi(opts: AiOptions): AiBrain {
     },
 
     decide(world: MatchWorld, me: MPlayer): PlayerIntent {
-      if (world !== bound) bind(world);
-      const mem = memOf(me);
-      const it = mem.intent;
-      it.action = null;
-      it.sprint = false;
-
-      if (me.stun > 0) {
-        it.moveX = 0;
-        it.moveZ = 0;
-        mem.held = 0;
-        mem.engage = 0;
-        return it;
-      }
-      if (me.hasBall) {
-        onBall(mem);
-        return it;
-      }
-      mem.held = 0;
-
-      if (me.activeSkill === 'rainbow') {
-        // Run through under the flick.
-        moveTo(mem, ball.x + ball.vx * 0.3, ball.z + ball.vz * 0.3, true, 0.1);
-        return it;
-      }
-
-      if (mem.lag > 0) {
-        // Still reacting: carry on with what they were doing, unless the ball is at their feet.
-        if (S.owner === null && ball.y < T.PICKUP_HEIGHT && hyp(ball.x - me.x, ball.z - me.z) < AI.REFLEX_RADIUS) {
-          moveTo(mem, ball.x, ball.z, false, 0.1);
-        } else {
-          moveTo(mem, mem.tx, mem.tz, mem.tSprint, 0.8);
-        }
-        return it;
-      }
-
-      switch (mem.role) {
-        case ROLE_CHASE:
-          chase(mem);
-          break;
-        case ROLE_PRESS:
-          press(mem);
-          break;
-        case ROLE_COVER:
-          cover(mem);
-          break;
-        case ROLE_MARK:
-          markMan(mem);
-          break;
-        case ROLE_FWD:
-        case ROLE_BACK:
-          support(mem);
-          break;
-        default:
-          moveTo(mem, me.homeX, me.homeZ, false, 1);
-      }
-      return it;
+      const it = choose(world, me);
+      return ease > 0 ? slowDown(me, it) : it;
     },
   };
 }

@@ -6,7 +6,8 @@
  *   index.ts     context lifecycle, master chain, voice pool, settings, page visibility
  *   synth.ts     the kit recipes are built from: tones, filtered noise, envelopes
  *   sfx.ts       one recipe per SfxId
- *   ambience.ts  the three looping background beds
+ *   people.ts    human voices and claps, shared by the crowd cheer and the match bed
+ *   ambience.ts  the three background beds, made of separate sounds with silence between
  *
  * Signal path:
  *   voices -> sfxBus \
@@ -17,13 +18,14 @@
  * method does nothing.
  */
 import type { AmbienceId, AudioApi, GameContext, SfxId } from '../core/contracts';
-import { createBed, killBed, type Bed } from './ambience';
+import { createBed, hushBed, killBed, type Bed } from './ambience';
 import { SFX } from './sfx';
 import { clamp, makeNoiseBuffer, type Voice } from './synth';
 
 /** Level of everything when sound is on. The compressor adds roughly 4 dB of make-up after this. */
 const MASTER_GAIN = 0.85;
 const SFX_GAIN = 1;
+/** All three beds together. One bed alone is turned in ambience.ts (LEVEL, SPACING). */
 const AMBIENCE_GAIN = 0.65;
 /** Simultaneous play() calls. A new sound past this replaces the least important, oldest one. */
 const MAX_VOICES = 12;
@@ -31,7 +33,7 @@ const MAX_VOICES = 12;
 const BED_FADE = 0.45;
 /** On the first start only: sounds are accepted for this long before the context is running. */
 const START_GRACE_MS = 300;
-/** How often the bed is asked for its one-off sounds. */
+/** How often the bed is asked whether its next sound is due. */
 const TICK_MS = 300;
 
 type ContextCtor = new () => AudioContext;
@@ -189,7 +191,7 @@ export function createAudio(ctx: GameContext): AudioApi {
   }
 
   /**
-   * Drop every voice and stop the audio clock (page hidden, or sound switched off).
+   * Drop every voice and every sound of the bed, and stop the audio clock (page hidden, or sound switched off).
    * Voices are unplugged outright, not faded: a fade would be frozen with the clock and
    * would finish as a blip when the page comes back.
    */
@@ -206,6 +208,7 @@ export function createAudio(ctx: GameContext): AudioApi {
       }
       release(v);
     }
+    if (bed) hushBed(bed);
     if (ac.state === 'running') quiet(ac.suspend() as Promise<void> | undefined);
   }
 

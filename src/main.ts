@@ -115,6 +115,10 @@ async function boot(): Promise<void> {
     return { ...member, attributes };
   }
 
+  /** Losses in a row per fixture since the game was opened. An eased opponent eases off further. */
+  const lossesInARow = new Map<string, number>();
+  const EASE_PER_LOSS = 0.15;
+
   async function startFixture(fixtureId: string): Promise<boolean> {
     const fixture = FIXTURES[fixtureId];
     if (!fixture) {
@@ -163,6 +167,7 @@ async function boot(): Promise<void> {
       },
       away: { ...fixture.opponent, members: awayMembers },
       difficulty,
+      ease: fixture.ease === undefined ? 0 : clamp(fixture.ease + EASE_PER_LOSS * (lossesInARow.get(fixture.id) ?? 0), 0, 1),
       targetGoals: fixture.targetGoals,
       timeLimit: fixture.timeLimit,
       controlMode: choice.controlMode,
@@ -173,6 +178,8 @@ async function boot(): Promise<void> {
   }
 
   async function finishMatch(result: MatchResult): Promise<void> {
+    if (result.won) lossesInARow.delete(result.fixtureId);
+    else if (!result.forfeited) lossesInARow.set(result.fixtureId, (lossesInARow.get(result.fixtureId) ?? 0) + 1);
     state.stats.matches += 1;
     if (result.won) state.stats.wins += 1;
     state.stats.goals += result.playerGoals;

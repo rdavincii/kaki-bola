@@ -340,7 +340,7 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
       });
       const mateLevel = clamp(params.difficulty + FLOW.MATE_AI_BONUS, FLOW.MATE_AI_MIN, FLOW.MATE_AI_MAX);
       sim.setBrain(0, createAi({ team: 0, difficulty: mateLevel }));
-      sim.setBrain(1, createAi({ team: 1, difficulty: clamp(params.difficulty, 0, 1) }));
+      sim.setBrain(1, createAi({ team: 1, difficulty: clamp(params.difficulty, 0, 1), ease: params.ease }));
 
       kits = pickKits(params.home.color, params.away.color);
       view = createMatchView(ctx, scene, camera, params, sim, kits);

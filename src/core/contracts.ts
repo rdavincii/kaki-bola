@@ -516,6 +516,11 @@ export interface FixtureDef {
   opponent: TeamSetup;
   /** AI strength, 0 (beginner) to 1 (best). */
   difficulty: number;
+  /**
+   * How much the opponent goes easy on the user, 0 (default) to 1. For matches a brand new
+   * player meets. main adds a little more after every loss in a row, only where it is set.
+   */
+  ease?: number;
   targetGoals: number;
   /** Seconds. */
   timeLimit: number;
@@ -534,6 +539,8 @@ export interface MatchSetup {
   home: TeamSetup;
   away: TeamSetup;
   difficulty: number;
+  /** How much the away side goes easy on the user, 0 to 1. See FixtureDef.ease. */
+  ease?: number;
   targetGoals: number;
   timeLimit: number;
   controlMode: ControlMode;

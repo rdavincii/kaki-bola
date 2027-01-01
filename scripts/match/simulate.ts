@@ -163,7 +163,7 @@ function playMatch(fixture: FixtureDef, seed: number): MatchReport {
   });
   const homeAi = HOME_AI ?? Math.max(0.3, Math.min(0.7, fixture.difficulty + 0.1));
   sim.setBrain(0, createAi({ team: 0, difficulty: homeAi }));
-  sim.setBrain(1, createAi({ team: 1, difficulty: fixture.difficulty }));
+  sim.setBrain(1, createAi({ team: 1, difficulty: fixture.difficulty, ease: fixture.ease }));
 
   const w = sim.world;
   const failures: string[] = [];

@@ -138,4 +138,10 @@ export interface AiOptions {
   team: 0 | 1;
   /** 0 (beginner) to 1 (best). */
   difficulty: number;
+  /**
+   * 0 (default, plays to win) to 1 (goes easy on a newcomer). Difficulty is how well the side
+   * reads the game; ease is how hard it punishes a mistake: it carries the ball slowly, takes
+   * its time, only shoots from close, lunges less and does not race back.
+   */
+  ease?: number;
 }

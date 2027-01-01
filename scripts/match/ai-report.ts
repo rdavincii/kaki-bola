@@ -162,7 +162,7 @@ function playMatch(fixture: FixtureDef, seed: number, trace: boolean): Report {
   const awayAi = AWAY_AI ?? MIRROR ?? fixture.difficulty;
   const homeAi = HOME_AI ?? MIRROR ?? Math.max(0.3, Math.min(0.7, fixture.difficulty + 0.1));
   sim.setBrain(0, createAi({ team: 0, difficulty: homeAi }));
-  sim.setBrain(1, createAi({ team: 1, difficulty: awayAi }));
+  sim.setBrain(1, createAi({ team: 1, difficulty: awayAi, ease: fixture.ease }));
   setAiSeed(null);
 
   const w = sim.world;

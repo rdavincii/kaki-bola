@@ -48,7 +48,7 @@ export const RECRUIT_TEXT: Record<string, RecruitText> = {
     ],
     lose: [
       ['adi', 'Three! Too easy. Did you see me? I barely saw me.'],
-      ['adi', "Not bad! Come again and I'll go slower. Joking, I won't."],
+      ['adi', "Not bad! Come again, I'll go slower. Don't tell anyone."],
     ],
   },
 
