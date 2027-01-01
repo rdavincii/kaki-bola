@@ -1,0 +1,6 @@
+// PLACEHOLDER written by the Technical Director. The owning department replaces this file.
+import type { GameContext, ProgressionApi } from '../core/contracts';
+
+export function createProgression(_ctx: GameContext): ProgressionApi {
+  throw new Error('systems: not implemented yet');
+}

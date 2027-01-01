@@ -1,0 +1,382 @@
+/*
+ * KAKI BOLA UI — the HUD.
+ *
+ * Small ink plates pinned to the screen edges, readable over a bright scene, and
+ * never over the middle of the pitch. The HUD lets every touch through to the
+ * controls; only the menu and pause buttons take touches.
+ *
+ *   free roam   top-left: objective      top-right: level, menu
+ *   match       top-centre: scoreboard, hint      bottom-centre: name, stamina, shot charge
+ *   minigame    top-left: title   top-centre: score and chips   bottom-centre: charge
+ */
+
+.kb-hud {
+  pointer-events: none;
+}
+.kb-hud > * {
+  position: absolute;
+}
+.kb-hud[data-mode='none'] {
+  display: none;
+}
+
+/* Which parts each mode shows. */
+.kb-hud:not([data-mode='roam']) :is(.kb-obj, .kb-lvl, .kb-iconbtn--menu),
+.kb-hud:not([data-mode='match']) :is(.kb-score, .kb-vitals__name, .kb-bar--stamina),
+.kb-hud:not([data-mode='minigame']) :is(.kb-mini, .kb-minititle),
+.kb-hud[data-mode='roam'] :is(.kb-hint, .kb-vitals, .kb-iconbtn--pause) {
+  display: none !important;
+}
+
+/* ------------------------------------------------------------------ */
+/* Top-right: level, menu, pause                                       */
+/* ------------------------------------------------------------------ */
+
+.kb-tr {
+  top: var(--mt);
+  right: var(--mr);
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.7);
+}
+
+.kb-lvl {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.3);
+  width: calc(var(--u) * 4.6);
+}
+.kb-lvl__badge {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: calc(var(--u) * 0.25);
+  padding: calc(var(--u) * 0.1) calc(var(--u) * 0.4);
+  color: var(--ink);
+  background: var(--kunyit);
+  border: var(--line) solid var(--ink);
+  border-radius: calc(var(--u) * 0.45);
+  box-shadow: 0 calc(var(--drop) * 0.7) 0 var(--ink);
+  rotate: -2deg;
+}
+.kb-lvl__word {
+  font-size: var(--f-xs);
+  font-weight: 700;
+}
+.kb-lvl__num {
+  font-family: var(--display);
+  font-size: var(--f-l);
+  line-height: 1.05;
+}
+.kb-lvl .kb-bar {
+  height: calc(var(--u) * 0.55);
+  min-height: 7px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Free roam: the objective                                            */
+/* ------------------------------------------------------------------ */
+
+.kb-obj {
+  top: var(--mt);
+  left: var(--ml);
+  display: none;
+  max-width: min(42vw, 26em);
+  padding: calc(var(--u) * 0.4) calc(var(--u) * 0.8) calc(var(--u) * 0.45);
+  color: var(--cream);
+  background: rgba(27, 26, 46, 0.88);
+  border-left: calc(var(--line) * 2.2) solid var(--kunyit);
+  border-radius: calc(var(--u) * 0.2) calc(var(--u) * 0.65) calc(var(--u) * 0.65) calc(var(--u) * 0.2);
+}
+.kb-obj.is-on {
+  display: block;
+}
+.kb-obj__title {
+  overflow: hidden;
+  font-size: var(--f-s);
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--kunyit);
+}
+.kb-obj__text {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--f-s);
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.kb-obj.is-new {
+  animation: kb-objnew 0.55s cubic-bezier(0.2, 0.9, 0.3, 1.3);
+}
+@keyframes kb-objnew {
+  0% {
+    transform: translateX(calc(var(--u) * -1.2));
+    opacity: 0;
+  }
+  60% {
+    transform: translateX(calc(var(--u) * 0.25));
+    opacity: 1;
+  }
+  100% {
+    transform: none;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Match: scoreboard                                                   */
+/* ------------------------------------------------------------------ */
+
+.kb-score {
+  top: var(--mt);
+  left: 50%;
+  display: flex;
+  align-items: stretch;
+  height: calc(var(--u) * 2.5);
+  /* Leave room for the pause button on the right (and the same on the left, to stay centred). */
+  max-width: calc(100% - (var(--mr) + var(--tap) + var(--u)) * 2);
+  overflow: hidden;
+  color: var(--cream);
+  background: var(--ink);
+  border: var(--line) solid var(--ink);
+  border-radius: calc(var(--u) * 0.65);
+  box-shadow: 0 var(--drop) 0 rgba(27, 26, 46, 0.4);
+  transform: translateX(-50%);
+}
+.kb-score__side {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.45);
+  min-width: 0;
+  padding: 0 calc(var(--u) * 0.6);
+}
+.kb-score__chip {
+  flex: none;
+  align-self: stretch;
+  width: calc(var(--u) * 0.6);
+  margin: calc(var(--u) * 0.35) 0;
+  border: 1px solid rgba(255, 244, 220, 0.55);
+  border-radius: calc(var(--u) * 0.2);
+}
+.kb-score__name {
+  max-width: min(9em, 17vw);
+  overflow: hidden;
+  font-size: var(--f-s);
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.kb-score__num {
+  flex: none;
+  min-width: 1.1em;
+  font-family: var(--display);
+  font-size: var(--f-l);
+  line-height: 1;
+  text-align: center;
+}
+.kb-score__num.is-bump {
+  animation: kb-bump 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.4);
+}
+@keyframes kb-bump {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.7);
+    color: var(--kunyit);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.kb-score__mid {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: calc(var(--u) * 4.2);
+  padding: 0 calc(var(--u) * 0.6);
+  color: var(--ink);
+  background: var(--cream);
+}
+.kb-score__clock {
+  font-family: var(--display);
+  font-size: var(--f-m);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.kb-score__golden {
+  display: none;
+  max-width: 5.2em;
+  font-family: var(--display);
+  font-size: var(--f-xs);
+  line-height: 1;
+  text-align: center;
+}
+.kb-score.is-low .kb-score__mid {
+  color: var(--cream);
+  background: var(--sambal);
+}
+.kb-score.is-golden .kb-score__mid {
+  background: var(--kunyit);
+}
+.kb-score.is-golden .kb-score__clock {
+  display: none;
+}
+.kb-score.is-golden .kb-score__golden {
+  display: block;
+  animation: kb-throb 0.9s ease-in-out infinite alternate;
+}
+@keyframes kb-throb {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.08);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Minigame: title, score and chips                                    */
+/* ------------------------------------------------------------------ */
+
+.kb-minititle {
+  top: var(--mt);
+  left: var(--ml);
+  display: none;
+  max-width: 26vw;
+  padding: calc(var(--u) * 0.35) calc(var(--u) * 0.75);
+  overflow: hidden;
+  font-size: var(--f-s);
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--cream);
+  background: rgba(27, 26, 46, 0.88);
+  border-left: calc(var(--line) * 2.2) solid var(--kunyit);
+  border-radius: calc(var(--u) * 0.2) calc(var(--u) * 0.65) calc(var(--u) * 0.65) calc(var(--u) * 0.2);
+}
+.kb-minititle.is-on {
+  display: block;
+}
+
+.kb-mini {
+  top: var(--mt);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+  height: calc(var(--u) * 2.5);
+  padding: 0 calc(var(--u) * 0.85);
+  white-space: nowrap;
+  color: var(--cream);
+  background: var(--ink);
+  border-radius: calc(var(--u) * 0.65);
+  box-shadow: 0 var(--drop) 0 rgba(27, 26, 46, 0.4);
+  transform: translateX(-50%);
+}
+.kb-mini__score {
+  font-family: var(--display);
+  font-size: var(--f-xl);
+  line-height: 1;
+  color: var(--kunyit);
+}
+.kb-mini.is-reached .kb-mini__score {
+  color: var(--pandan);
+}
+.kb-mini__goal {
+  display: none;
+  font-size: var(--f-s);
+  font-weight: 700;
+}
+.kb-mini__goal.is-on {
+  display: inline;
+}
+.kb-mini__chip {
+  display: none;
+  align-items: baseline;
+  gap: calc(var(--u) * 0.3);
+  padding: calc(var(--u) * 0.15) calc(var(--u) * 0.5);
+  font-size: var(--f-s);
+  background: rgba(255, 244, 220, 0.16);
+  border-radius: calc(var(--u) * 0.4);
+}
+.kb-mini__chip.is-on {
+  display: inline-flex;
+}
+.kb-mini__chiplabel {
+  font-size: var(--f-xs);
+}
+.kb-mini__chipvalue {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.kb-mini__chip--combo {
+  color: var(--ink);
+  background: var(--kunyit);
+  rotate: -3deg;
+}
+
+/* ------------------------------------------------------------------ */
+/* Match and minigame: hint line, player name, stamina, shot charge    */
+/* ------------------------------------------------------------------ */
+
+.kb-hint {
+  top: calc(var(--mt) + var(--u) * 3.1);
+  left: 50%;
+  display: none;
+  max-width: min(64vw, 36em);
+  padding: calc(var(--u) * 0.25) calc(var(--u) * 0.9);
+  font-size: var(--f-s);
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: center;
+  color: var(--cream);
+  background: rgba(27, 26, 46, 0.82);
+  border-radius: calc(var(--u) * 0.9);
+  transform: translateX(-50%);
+}
+.kb-hint.is-on {
+  display: block;
+}
+
+.kb-vitals {
+  bottom: var(--mb);
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.3);
+  width: clamp(9em, 24vw, 16em);
+  transform: translateX(-50%);
+}
+.kb-vitals__name {
+  align-self: center;
+  max-width: 100%;
+  padding: calc(var(--u) * 0.05) calc(var(--u) * 0.65);
+  overflow: hidden;
+  font-size: var(--f-xs);
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--cream);
+  background: rgba(27, 26, 46, 0.82);
+  border-radius: 999px;
+}
+.kb-vitals__name:empty {
+  display: none;
+}
+.kb-vitals .kb-bar {
+  border-color: var(--cream);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+/* The charge bar keeps its space while hidden, so the bars below it do not jump. */
+.kb-bar--charge {
+  height: calc(var(--u) * 0.95);
+  visibility: hidden;
+}
+.kb-bar--charge.is-on {
+  visibility: visible;
+}
+.kb-bar--charge.is-full {
+  border-color: var(--kunyit);
+}

@@ -1,0 +1,186 @@
+# Kaki Bola — team handbook
+
+Kaki Bola is a 3D street-football career game for phones. You start as a nobody in a
+Malaysian neighbourhood, roam the town, earn teammates, learn skill moves, win street
+matches and get scouted by an academy. This build is chapter 1, the hometown.
+
+The game is built by departments working in parallel. Each department owns one folder
+and builds against shared contracts. Read this file, then `src/core/contracts.ts`, before
+writing anything.
+
+## The agreed design
+
+- **Platform**: three.js r188 + TypeScript + Vite. Runs in a phone browser in landscape.
+  Offline, single-player. It will be wrapped with Capacitor later, so no network requests
+  at runtime and no CDN assets.
+- **Look**: anime characters in real surroundings. See "The look" below. Geometry and every
+  texture are generated in code. No model or texture files.
+- **World**: Taman Harmoni, a fictional Malaysian neighbourhood: kampung court, mamak stall,
+  park, a block of flats, school field, the rival crew's steel cage under a flyover.
+  Third-person camera in free roam.
+- **The player**: name, skin tone, hair, kit colour, position (striker, playmaker, defender).
+- **Growth**: XP, levels, attribute points for pace, shooting, passing, dribbling, defending,
+  stamina. A bonus for the attributes that match the position.
+- **Skill moves**: step-over, roulette, rainbow flick, power shot, curve shot. Each is taught
+  by a character in the town, gated by a level and a small challenge.
+- **Teammates**: four named recruits, each earned through a challenge. Two start.
+- **Matches**: 3v3, no goalkeeper, walls in play, no fouls, no offside. Sprint drains stamina.
+  First to 5 goals or 4 minutes. Raised side camera. Joystick plus Pass, Shoot, Skill, Sprint.
+- **Control mode**: chosen before every match. "My player" (you drive only your character)
+  or "whole team" (you drive whoever is on the ball).
+- **Story**: lighthearted underdog story. A mentor (Uncle Raju), a rival crew (Geng Besi),
+  three matches, a final, then the academy scout's invitation.
+- **Side activities**: juggling, target shooting, ten hidden old footballs, pickup games.
+- **Sound**: effects generated in code. No music, no audio files.
+- **Language**: English dialogue with light Malay slang.
+- **Tone**: warm, funny, hopeful. The player should feel their character growing.
+
+## The look
+
+The owner asked for an anime style with real surroundings, and named the techniques. Think
+of an anime film: cel-shaded people in front of richly detailed, believable backgrounds.
+
+- **Characters (anime)**: cel shading in two or three tone bands, a warm subsurface-scattering
+  tint where skin turns into shadow and where light comes through thin parts, a fresnel rim
+  light in the colour of the sun, a band highlight on hair, a thin dark outline.
+- **Surroundings (real)**: physically based materials. Every surface says what it is made of
+  and gets a normal map, a roughness map and an ambient-occlusion map made from procedural
+  noise, projected in world space. A Malaysian neighbourhood that feels lived in: stained
+  concrete, patched asphalt, zinc roofs, painted courts, rain trees, drains and water.
+- **Sky and air**: a painted anime sky with noise clouds, volumetric fog with light shafts
+  from the sun, soft directional shadows.
+- **Water**: planar reflection, fresnel, ripples, caustics on the bed.
+- **Light that glows**: lamps, lit signs, floodlights and pickups are emissive and bloom.
+- **Final image**: linear HDR, ACES Filmic tone mapping, then a light anime grade that keeps
+  the palette colours recognisable.
+
+All of it must stay readable at phone size: the ball, the players and the markers win over
+atmosphere every time.
+
+## How the code fits together
+
+`src/main.ts` builds one `GameContext` (`ctx`) and asks each department for its module
+through a factory function. Departments never import each other's code. They talk only
+through `ctx` (its APIs and the event bus) and read the shared data files.
+
+| Folder | Department | Exports from `index.ts` |
+| --- | --- | --- |
+| `src/core/`, `src/data/`, `src/main.ts`, `src/match/types.ts` | Technical Director | contracts, engine, input, save, palette, data |
+| `src/render/` | Rendering | `createRenderPipeline(renderer, quality): RenderPipeline` (called by the engine only) |
+| `src/shading/` | Shading | `initShading`, `setShadingQuality`, `tickShading`, `createSurfaceMaterial`, `createSkyDome`, `createEnvironment`, `createWater` (called by `core/gfx` only) |
+| `src/art/` | Art | `createArt(ctx): ArtApi`, `createShowcaseScene(ctx): ShowcaseScene` |
+| `src/world/` | World | `createRoamScene(ctx): GameScene<RoamParams>` |
+| `src/match/` (not `ai.ts`, not `types.ts`) | Gameplay: match systems | `createMatchScene(ctx): GameScene<MatchSetup>` |
+| `src/match/ai.ts`, `src/match/ai/` | Gameplay: AI | `createAi(opts): AiBrain` |
+| `src/minigames/` | Gameplay: minigames | `createJuggleScene(ctx)`, `createTargetsScene(ctx)` |
+| `src/story/` | Narrative | `createStory(ctx): StoryApi` |
+| `src/systems/` | Systems | `createProgression(ctx): ProgressionApi` |
+| `src/ui/` | UI/UX | `createUi(ctx): UiApi` |
+| `src/audio/` | Audio | `createAudio(ctx): AudioApi` |
+
+Shared files to read (never edit):
+
+- `src/core/contracts.ts`: every type and API. The doc comments are part of the contract.
+- `src/core/gfx.ts`: palette, `mat()` cached materials, `setupSky`, `addLights`,
+  `createWater`, `disposeObject`, small math helpers. It is the one door to the Shading
+  department: nobody else imports `src/shading`, and nobody but the engine imports `src/render`.
+- `src/data/locations.ts`: the town master plan: areas and named standing spots.
+- `src/data/cast.ts`: every named character: look, stats, one-line personality.
+- `src/data/fixtures.ts`: every match. `src/data/skills.ts`: every skill move.
+- `src/match/types.ts`: the match simulation contract.
+- `src/main.ts`: how modules are wired and the flows that cross departments
+  (`go`, `startFixture`, `finishMatch`, `startMinigame`, `finishMinigame`).
+
+## Rules
+
+1. Edit only files inside the folder your department owns. You may add files there freely.
+   You may also add throwaway test scripts under `scripts/<your-folder-name>/`.
+2. Never edit `src/core`, `src/data`, `src/main.ts`, `src/match/types.ts`, `package.json`,
+   `tsconfig.json`, `index.html` or another department's folder. If a contract is missing
+   something, solve it inside your own module and list the gap in your final report.
+3. Keep the exported factory names and signatures exactly as the table shows. A placeholder
+   `index.ts` already exists in your folder: replace its contents.
+4. Inside your factory, do not call other departments through `ctx` (`ctx.ui`, `ctx.art`,
+   `ctx.story`, `ctx.progression`, `ctx.audio`): they may not exist yet. Subscribing with
+   `ctx.events.on` and reading `ctx.engine`, `ctx.input`, `ctx.state` is fine. Call the
+   other departments later, from methods, event handlers and `enter()` / `update()`.
+5. No `npm install`. Installed packages: `three` 0.188, `@types/three`, `@fontsource/bungee`,
+   `@fontsource/rubik`, `typescript` 5.9, `vite` 8, `tsx`.
+6. Do not start a dev server, do not run `vite build`, do not open a browser. Other
+   departments are working in the same folder at the same time.
+7. No network requests, no external URLs, no asset files. Everything is generated in code.
+8. Other departments' modules are placeholders that throw until they finish. Code against
+   the contract, not against what is in their folder today.
+
+## Conventions
+
+- Metres. Y is up. Ground is y = 0. A character with `rotation.y = 0` faces +Z.
+  `yaw = Math.atan2(dirX, dirZ)`.
+- Colours are `0xRRGGBB` numbers.
+- `ctx.state` is one live object for the whole session. Mutate it in place; never replace it.
+  Emit `state:changed` after changing something a menu shows.
+- While `ctx.ui.isBlocking()` is true a scene must freeze play: ignore input, pause
+  simulation and timers. Idle animation may continue.
+- Materials come from `mat(color, opts)` in `src/core/gfx.ts` so the look is consistent and
+  materials are shared. Never dispose or mutate a material from `mat()`.
+- Say what a surface is made of: `mat(PALETTE.asphalt, { surface: 'asphalt' })`. The list is
+  the `Surface` type in the contracts. The detail is projected in world space, so geometry
+  needs no UVs, and merged static geometry keeps working.
+- The frame is linear HDR, tone-mapped at the end with ACES Filmic. Colours are still written
+  as sRGB `0xRRGGBB`. To make something glow, give it `emissive` and
+  `emissiveIntensity: EMISSIVE_GLOW`; lit-from-inside without a halo is intensity 1.
+- Sky, fog, image-based light and the sun come from `setupSky()` and `addLights()`. They also
+  fill `scene.userData.atmosphere`, which the render pipeline reads. Do not add your own
+  sky, fog or shadow light.
+- Water comes from `createWater(opts)` in `src/core/gfx.ts`.
+- three.js r188 notes: use `THREE.Timer`, not the deprecated `THREE.Clock` (main already
+  passes you `dt`). Lights are physically based: use `addLights()` rather than inventing
+  intensities. `PCFShadowMap` is the soft filter (`PCFSoftShadowMap` was removed). The
+  classic post-processing passes are in `three/addons/postprocessing/`; the ambient-occlusion
+  passes there are gone in this release (they exist only for WebGPU/TSL), and this game
+  renders with `WebGLRenderer`. When unsure how something works in r188, read the source in
+  `node_modules/three/`: it is the documentation.
+- TypeScript is strict. No `any` in exported signatures.
+
+## Phone budget
+
+The target is a mid-range Android phone at 60 fps.
+
+There are two quality settings, and the player can switch in the menu.
+
+- **Low** is the safety net for weak phones: one forward pass, no shadows, no
+  post-processing, no planar reflection, no outlines, cheap materials. It must still look
+  like the same game. Nothing may depend on a high-only effect to be readable.
+- **High** has the full look: shadows, detail maps, ambient occlusion, volumetric fog,
+  bloom, reflections, outlines. Budget the extra passes: half resolution where it does not
+  show, as few full-screen passes as possible, one reflection at a time.
+- A whole scene: under 150 draw calls and under 80k triangles in the main pass. Merge static
+  geometry or use `InstancedMesh` for repeated props.
+- One shadow-casting light only (the sun from `addLights`). Characters have a blob shadow.
+- No per-frame allocation in `update()` or in a render pass: reuse vectors, arrays, targets.
+- No transparent overdraw across the whole screen.
+- `exit()` must dispose what `enter()` created (use `disposeObject`).
+
+## Checking your work
+
+Run the type checker and look only at your own files:
+
+```
+npx tsc --noEmit 2>&1 | grep "src/<your-folder>/"
+```
+
+No output means your folder is clean. Errors in other folders are other departments
+mid-edit: ignore them. Pure logic can be self-tested with a throwaway script:
+`npx tsx scripts/<your-folder-name>/<name>.ts`.
+
+The Technical Director integrates, builds and playtests after every department reports.
+
+## Final report
+
+End with a short report in plain prose:
+
+1. Files you wrote and what each does.
+2. Anything in the contracts you could not follow, or gaps you worked around.
+3. Assumptions you made about other departments.
+4. Known weak spots the playtester should look at first.
+5. The result of your last type check on your folder.

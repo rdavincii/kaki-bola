@@ -1,0 +1,10 @@
+// PLACEHOLDER written by the Technical Director. The owning department replaces this file.
+import type { GameContext, GameScene, MinigameParams } from '../core/contracts';
+
+export function createJuggleScene(_ctx: GameContext): GameScene<MinigameParams> {
+  throw new Error('juggle: not implemented yet');
+}
+
+export function createTargetsScene(_ctx: GameContext): GameScene<MinigameParams> {
+  throw new Error('targets: not implemented yet');
+}

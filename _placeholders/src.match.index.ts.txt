@@ -1,0 +1,6 @@
+// PLACEHOLDER written by the Technical Director. The owning department replaces this file.
+import type { GameContext, GameScene, MatchSetup } from '../core/contracts';
+
+export function createMatchScene(_ctx: GameContext): GameScene<MatchSetup> {
+  throw new Error('match: not implemented yet');
+}

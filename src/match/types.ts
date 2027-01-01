@@ -1,0 +1,141 @@
+/**
+ * KAKI BOLA — match simulation contract between the Match Systems engineer
+ * (sim, view, controls) and the AI engineer (ai.ts).
+ * Owned by the Technical Director. READ-ONLY for both.
+ *
+ * The simulation is intent-driven: every tick each player gets one PlayerIntent,
+ * from the user's input (human = true) or from an AiBrain. The sim applies it.
+ *
+ * Pitch coordinates (local to the match scene, not the town):
+ * - Origin at the centre spot. The length runs along X, the width along Z.
+ * - Goals sit on the lines x = -halfLength and x = +halfLength, centred on z = 0.
+ * - Team 0 is the user's team (home). Team t attacks toward x = attackSign[t] * halfLength.
+ * - The match camera looks from +Z toward -Z, so on screen +X is right and -Z is up.
+ * - facing = Math.atan2(dirX, dirZ), the same yaw convention as the rest of the game.
+ * - The pitch is walled: the ball rebounds off every wall. There are no throw-ins.
+ */
+import type { Attributes, Position, SkillId } from '../core/contracts';
+
+export interface PitchDims {
+  halfLength: number;
+  halfWidth: number;
+  goalHalfWidth: number;
+  goalHeight: number;
+  wallHeight: number;
+}
+
+export interface MPlayer {
+  readonly id: string;
+  readonly name: string;
+  readonly team: 0 | 1;
+  /** Index inside the team, 0-based. */
+  readonly slot: number;
+  readonly role: Position;
+  readonly attrs: Attributes;
+  readonly skills: SkillId[];
+  /** The user's own character. */
+  readonly isUser: boolean;
+  /** Driven by the user's input this tick. The AI is not asked about this player. */
+  human: boolean;
+
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  facing: number;
+
+  /** 0..1. Sprinting drains it; at 0 the player cannot sprint. */
+  stamina: number;
+  hasBall: boolean;
+  /** Seconds left unable to act (beaten by a tackle or a skill). */
+  stun: number;
+  /** Seconds left locked in a kick, tackle or skill animation. */
+  lock: number;
+  /** Seconds until the skill button works again. */
+  skillCooldown: number;
+  /** Skill in progress, if any. A player with an active dribble skill cannot be tackled. */
+  activeSkill: SkillId | null;
+
+  /** Top speeds in m/s, derived from pace. */
+  readonly maxSpeed: number;
+  readonly sprintSpeed: number;
+
+  /** Formation anchor for this player right now, in pitch coordinates. The AI may use or ignore it. */
+  homeX: number;
+  homeZ: number;
+}
+
+export interface MBall {
+  x: number;
+  /** Height of the ball centre above the ground. */
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  /** Player dribbling the ball, or null when it is loose or in flight. */
+  ownerId: string | null;
+  lastTouchId: string | null;
+  lastTouchTeam: 0 | 1 | null;
+  /** Set while a pass is travelling: the intended receiver. */
+  passTargetId: string | null;
+}
+
+export type MatchPhase = 'intro' | 'kickoff' | 'play' | 'goal' | 'ended';
+
+export interface MatchWorld {
+  readonly pitch: PitchDims;
+  readonly teamSize: number;
+  readonly targetGoals: number;
+  readonly players: MPlayer[];
+  readonly ball: MBall;
+  /** [home, away]. */
+  readonly score: [number, number];
+  /** attackSign[team] is +1 or -1. */
+  readonly attackSign: [number, number];
+  timeLeft: number;
+  goldenGoal: boolean;
+  phase: MatchPhase;
+  /**
+   * In 'player' control mode the user can call for the ball. While set, this is the id of
+   * the user's character; a teammate on the ball should pass to it when the lane is open.
+   */
+  callerId: string | null;
+}
+
+export type PlayerAction =
+  /** Pass to a teammate, or along the facing direction when targetId is null. */
+  | { type: 'pass'; targetId: string | null }
+  /** power 0..1. aimZ is the target z on the goal line (within +/- goalHalfWidth to be on target). */
+  | { type: 'shoot'; power: number; aimZ: number }
+  /** Lunge for the ball in the facing direction. Missing leaves the tackler briefly stunned. */
+  | { type: 'tackle' }
+  /** Use a skill move. Ignored when it is on cooldown or the player lacks it. */
+  | { type: 'skill'; id: SkillId };
+
+export interface PlayerIntent {
+  /** Desired movement direction in pitch space. Length 0..1 scales the speed. */
+  moveX: number;
+  moveZ: number;
+  sprint: boolean;
+  /** Edge-triggered request for this tick, or null. The sim ignores impossible actions. */
+  action: PlayerAction | null;
+}
+
+/**
+ * One brain per team. The sim calls beginFrame once per tick, then decide once for
+ * every player of that team that is not human. Only called during the 'play' phase.
+ * A brain must never mutate the world or the players.
+ */
+export interface AiBrain {
+  /** Called at every kickoff. */
+  reset(world: MatchWorld): void;
+  beginFrame(world: MatchWorld, dt: number): void;
+  decide(world: MatchWorld, me: MPlayer): PlayerIntent;
+}
+
+export interface AiOptions {
+  team: 0 | 1;
+  /** 0 (beginner) to 1 (best). */
+  difficulty: number;
+}

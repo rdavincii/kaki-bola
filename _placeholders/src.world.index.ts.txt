@@ -1,0 +1,6 @@
+// PLACEHOLDER written by the Technical Director. The owning department replaces this file.
+import type { GameContext, GameScene, RoamParams } from '../core/contracts';
+
+export function createRoamScene(_ctx: GameContext): GameScene<RoamParams> {
+  throw new Error('world: not implemented yet');
+}

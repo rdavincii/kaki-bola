@@ -1,0 +1,285 @@
+/*
+ * KAKI BOLA UI — touch controls.
+ *
+ * Sizes follow the short side of the screen:
+ *   --stick-r  joystick radius     360px tall -> 50px     412 -> 58px     1080 -> 84px (capped)
+ *   --B        main button         360 -> 68px            412 -> 78px     1080 -> 108px (capped)
+ *   --S        other buttons       0.78 x --B, so 53px at the smallest screen (never under 48px)
+ * The joystick radius here must match stickRadius() in controls.ts.
+ */
+
+.kb-controls {
+  --stick-r: clamp(44px, 14vmin, 84px);
+  --B: clamp(64px, 19vmin, 108px);
+  --S: calc(var(--B) * 0.78);
+}
+.kb-controls[data-mode='none'] {
+  visibility: hidden;
+}
+
+/* Camera drag: the whole screen, under everything else. Free roam only. */
+.kb-look {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.kb-controls[data-mode='roam'] .kb-look {
+  pointer-events: auto;
+}
+
+/* The joystick appears wherever the left thumb lands inside this zone. */
+.kb-stickzone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 46%;
+  pointer-events: auto;
+}
+
+/* A faint ring at rest, so a new player can see where the stick lives. */
+.kb-stick-ghost {
+  position: absolute;
+  left: calc(var(--ml) + var(--stick-r) * 0.35);
+  bottom: calc(var(--mb) + var(--stick-r) * 0.35);
+  display: grid;
+  place-items: center;
+  width: calc(var(--stick-r) * 2);
+  height: calc(var(--stick-r) * 2);
+  background: rgba(27, 26, 46, 0.2);
+  border: var(--line) dashed rgba(255, 244, 220, 0.8);
+  border-radius: 50%;
+  pointer-events: none;
+  transition: opacity 0.15s;
+}
+.kb-stick-ghost__knob {
+  width: 42%;
+  height: 42%;
+  background: rgba(255, 244, 220, 0.6);
+  border: var(--line) solid rgba(27, 26, 46, 0.6);
+  border-radius: 50%;
+}
+.kb-controls.is-steering .kb-stick-ghost {
+  opacity: 0;
+}
+
+.kb-stick {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(var(--stick-r) * 2);
+  height: calc(var(--stick-r) * 2);
+  background: rgba(27, 26, 46, 0.34);
+  border: var(--line) solid var(--cream);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+.kb-controls.is-steering .kb-stick {
+  opacity: 1;
+}
+.kb-stick__knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(var(--stick-r) * 0.9);
+  height: calc(var(--stick-r) * 0.9);
+  margin: calc(var(--stick-r) * -0.45) 0 0 calc(var(--stick-r) * -0.45);
+  background: var(--kunyit);
+  border: var(--line) solid var(--ink);
+  border-radius: 50%;
+  box-shadow: 0 var(--drop) 0 rgba(27, 26, 46, 0.6);
+  will-change: transform;
+}
+
+/* ------------------------------------------------------------------ */
+/* Action buttons, in an arc around the main one                       */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Positions are measured from the bottom-right corner of the pad, in units of --B.
+ * The main button (Shoot, or Action in free roam) has its centre at (0.5, 0.75).
+ * The others sit on a circle of radius 1.01 around it: Pass at -20 degrees,
+ * Skill at 38 degrees, Sprint at 95 degrees. A button keeps its place in every mode.
+ */
+.kb-pad {
+  position: absolute;
+  right: var(--mr);
+  bottom: var(--mb);
+  width: calc(var(--B) * 1.84);
+  height: calc(var(--B) * 2.15);
+  pointer-events: none;
+}
+
+.kb-pbtn {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--B) * 0.03);
+  width: var(--S);
+  height: var(--S);
+  color: var(--ink);
+  background: var(--cream);
+  border: var(--line) solid var(--ink);
+  border-radius: 50%;
+  box-shadow: 0 var(--drop) 0 var(--ink);
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  transition:
+    transform 0.05s,
+    box-shadow 0.05s,
+    opacity 0.12s;
+}
+.kb-pbtn.is-hidden {
+  display: none;
+}
+.kb-pbtn .kb-ico {
+  width: 36%;
+  height: 36%;
+}
+.kb-pbtn__label {
+  max-width: 88%;
+  overflow: hidden;
+  font-family: var(--display);
+  font-size: clamp(10px, calc(var(--B) * 0.15), 17px);
+  line-height: 1;
+  white-space: nowrap;
+}
+.kb-pbtn.is-long .kb-pbtn__label {
+  font-size: clamp(9px, calc(var(--B) * 0.118), 14px);
+}
+
+.kb-pbtn--shoot,
+.kb-pbtn--interact {
+  right: 0;
+  bottom: calc(var(--B) * 0.25);
+  width: var(--B);
+  height: var(--B);
+}
+.kb-pbtn--shoot {
+  color: var(--cream);
+  background: var(--sambal);
+}
+.kb-pbtn--interact {
+  background: var(--kunyit);
+}
+.kb-pbtn--pass {
+  right: calc(var(--B) * 1.059);
+  bottom: calc(var(--B) * 0.015);
+  background: var(--langit);
+}
+.kb-pbtn--skill {
+  right: calc(var(--B) * 0.906);
+  bottom: calc(var(--B) * 0.982);
+  background: var(--kunyit);
+}
+.kb-pbtn--sprint {
+  right: calc(var(--B) * 0.022);
+  bottom: calc(var(--B) * 1.366);
+  background: var(--pandan);
+}
+
+/* Held. */
+.kb-pbtn.is-down {
+  transform: translateY(var(--drop)) scale(0.96);
+  box-shadow: 0 0 0 var(--ink);
+  filter: brightness(0.86);
+}
+/* Unavailable. */
+.kb-pbtn.is-off {
+  opacity: 0.45;
+  filter: grayscale(0.85);
+}
+.kb-pbtn.is-nope {
+  animation: kb-nope 0.25s;
+}
+@keyframes kb-nope {
+  25% {
+    transform: translateX(-5%);
+  }
+  75% {
+    transform: translateX(5%);
+  }
+}
+
+/* Cooldown: a dark wedge that sweeps away as --cd goes from 1 (just used) to 0 (ready). */
+.kb-pbtn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: conic-gradient(rgba(27, 26, 46, 0.72) calc(var(--cd, 0) * 1turn), transparent 0);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+}
+.kb-pbtn.is-cooling::after {
+  opacity: 1;
+}
+
+/* Action button: quiet until there is something to act on, then it calls for the thumb. */
+.kb-pbtn--interact:not(.has-prompt):not(.is-down) {
+  opacity: 0.55;
+}
+.kb-pbtn--interact.has-prompt::before {
+  content: '';
+  position: absolute;
+  inset: calc(var(--line) * -3);
+  border: var(--line) solid var(--cream);
+  border-radius: 50%;
+  pointer-events: none;
+  animation: kb-ring 1.2s ease-out infinite;
+}
+@keyframes kb-ring {
+  from {
+    opacity: 0.95;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.18);
+  }
+}
+
+/* The interact prompt: a tag that points at the Action button. */
+.kb-prompt {
+  position: absolute;
+  right: calc(var(--B) * 1.16);
+  bottom: calc(var(--B) * 0.75);
+  display: none;
+  max-width: min(46vw, 22em);
+  padding: calc(var(--u) * 0.4) calc(var(--u) * 0.85);
+  font-size: var(--f-m);
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--cream);
+  background: var(--ink);
+  border: var(--line) solid var(--cream);
+  border-radius: calc(var(--u) * 0.55);
+  transform: translateY(50%);
+  pointer-events: none;
+}
+.kb-controls[data-mode='roam'] .kb-prompt.is-on {
+  display: block;
+}
+.kb-prompt__text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kb-prompt::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: calc(var(--u) * -0.38 - var(--line));
+  width: calc(var(--u) * 0.7);
+  height: calc(var(--u) * 0.7);
+  background: var(--ink);
+  border-top: var(--line) solid var(--cream);
+  border-right: var(--line) solid var(--cream);
+  transform: translateY(-50%) rotate(45deg);
+}

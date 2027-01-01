@@ -1,0 +1,10 @@
+// PLACEHOLDER written by the Technical Director. The owning department replaces this file.
+import type { ArtApi, GameContext, ShowcaseScene } from '../core/contracts';
+
+export function createArt(_ctx: GameContext): ArtApi {
+  throw new Error('art: not implemented yet');
+}
+
+export function createShowcaseScene(_ctx: GameContext): ShowcaseScene {
+  throw new Error('art showcase: not implemented yet');
+}

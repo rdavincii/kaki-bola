@@ -1,0 +1,1014 @@
+/*
+ * KAKI BOLA UI — tokens, layers and the shared parts.
+ *
+ * The look: stickers and hand-painted signs. Paper-cream panels with a thick ink outline
+ * and a hard, unblurred shadow, a pasar-malam awning strip on every sheet, Bungee for
+ * sign lettering and Rubik for reading.
+ *
+ * Sizing: everything is a multiple of --u, which follows the short side of the screen.
+ *   640 x 360   -> --u = 13px     915 x 412 -> 14px     2400 x 1080 -> 24px (capped)
+ * Touch targets use --tap, which never goes under 48px.
+ */
+
+.kb {
+  /* Palette: the same hex values as PALETTE in src/core/gfx.ts. */
+  --ink: #1b1a2e;
+  --cream: #fff4dc;
+  --sambal: #e23d28;
+  --kunyit: #ffc21a;
+  --pandan: #2fa866;
+  --langit: #3aa7e0;
+  --teh: #c98a4b;
+  --ungu: #7d4fd1;
+  /* Tints made from the palette, for insets, rules and small text. */
+  --paper-2: #f6e5bf;
+  --paper-3: #e6cd9b;
+  --ink-soft: #55506b;
+  --sambal-deep: #b32a17;
+  --pandan-deep: #1a7443;
+
+  --display: 'Bungee', 'Rubik', system-ui, sans-serif;
+  --text: 'Rubik', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+  --u: clamp(13px, calc(2.2vmin + 5px), 24px);
+  --line: max(2px, calc(var(--u) * 0.17));
+  --drop: calc(var(--u) * 0.3);
+  --tap: max(48px, calc(var(--u) * 3.1));
+  --gap: calc(var(--u) * 0.75);
+  --r: calc(var(--u) * 0.7);
+
+  --f-xs: max(11px, calc(var(--u) * 0.8));
+  --f-s: max(12px, calc(var(--u) * 0.9));
+  --f-m: var(--u);
+  --f-l: calc(var(--u) * 1.3);
+  --f-xl: calc(var(--u) * 1.8);
+  --f-xxl: calc(var(--u) * 2.6);
+
+  /* Screen edges: the notch and home bar, or a small margin, whichever is larger. */
+  --ml: max(env(safe-area-inset-left, 0px), calc(var(--u) * 0.8));
+  --mr: max(env(safe-area-inset-right, 0px), calc(var(--u) * 0.8));
+  --mt: max(env(safe-area-inset-top, 0px), calc(var(--u) * 0.6));
+  --mb: max(env(safe-area-inset-bottom, 0px), calc(var(--u) * 0.7));
+
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+  /* The root lets every touch through; only controls, buttons and modals opt in. */
+  pointer-events: none;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  font-family: var(--text);
+  font-size: var(--f-m);
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+@supports (width: 1dvmin) {
+  .kb {
+    --u: clamp(13px, calc(2.2dvmin + 5px), 24px);
+  }
+}
+
+.kb *,
+.kb *::before,
+.kb *::after {
+  box-sizing: border-box;
+}
+
+.kb [hidden] {
+  display: none !important;
+}
+
+/*
+ * Resets sit inside :where() so they carry no specificity: any class rule in these
+ * stylesheets wins over them without needing a longer selector.
+ */
+:where(.kb) :where(h1, h2, h3, p) {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+:where(.kb) :where(button) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.kb :focus-visible {
+  outline: var(--line) solid var(--langit);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Layers                                                              */
+/* ------------------------------------------------------------------ */
+
+.kb-controls,
+.kb-hud,
+.kb-modals {
+  position: absolute;
+  inset: 0;
+}
+.kb-controls {
+  z-index: 1;
+}
+.kb-hud {
+  z-index: 2;
+}
+.kb-modals {
+  z-index: 10;
+}
+
+/* While a modal is open (or the phone is in portrait) nothing underneath can be pressed. */
+.kb--blocked .kb-controls {
+  visibility: hidden;
+}
+
+.kb-modal {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+}
+
+.kb-scrim {
+  background: rgba(27, 26, 46, 0.68);
+}
+
+.kb-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--mt) var(--mr) var(--mb) var(--ml);
+}
+
+/* ------------------------------------------------------------------ */
+/* Sheet: the sticker every panel is cut from                          */
+/* ------------------------------------------------------------------ */
+
+.kb-sheet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  background: var(--cream);
+  border: var(--line) solid var(--ink);
+  /* Uneven corners: cut by hand, not by a machine. */
+  border-radius: calc(var(--u) * 1.1) calc(var(--u) * 0.75) calc(var(--u) * 1.2) calc(var(--u) * 0.85);
+  box-shadow: var(--drop) var(--drop) 0 var(--ink);
+  animation: kb-pop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+
+@keyframes kb-pop {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--u) * 0.7)) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes kb-rise {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--u) * 0.6));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Pasar-malam awning: red and cream stripes with a scalloped edge. */
+.kb-awning {
+  --aw: calc(var(--u) * 1.1);
+  flex: none;
+  height: calc(var(--u) * 0.85);
+  background: repeating-linear-gradient(
+    90deg,
+    var(--sambal) 0 var(--aw),
+    var(--cream) var(--aw) calc(var(--aw) * 2)
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) top left / 100% calc(100% - var(--aw) / 2) no-repeat,
+    radial-gradient(circle at 50% 0, #000 calc(var(--aw) / 2 - 0.5px), transparent calc(var(--aw) / 2)) left
+      bottom / var(--aw) calc(var(--aw) / 2) repeat-x;
+  mask:
+    linear-gradient(#000 0 0) top left / 100% calc(100% - var(--aw) / 2) no-repeat,
+    radial-gradient(circle at 50% 0, #000 calc(var(--aw) / 2 - 0.5px), transparent calc(var(--aw) / 2)) left
+      bottom / var(--aw) calc(var(--aw) / 2) repeat-x;
+}
+
+/* Bunting: a string of four-colour flags, used on the story card. */
+.kb-bunting {
+  --fw: calc(var(--u) * 2.2);
+  flex: none;
+  width: 100%;
+  height: var(--fw);
+  border-top: var(--line) solid var(--cream);
+  background:
+    conic-gradient(from -26.565deg at 12.5% 100%, var(--sambal) 0 53deg, transparent 53.4deg) 0 0 /
+      calc(var(--fw) * 4) var(--fw) repeat-x,
+    conic-gradient(from -26.565deg at 37.5% 100%, var(--kunyit) 0 53deg, transparent 53.4deg) 0 0 /
+      calc(var(--fw) * 4) var(--fw) repeat-x,
+    conic-gradient(from -26.565deg at 62.5% 100%, var(--pandan) 0 53deg, transparent 53.4deg) 0 0 /
+      calc(var(--fw) * 4) var(--fw) repeat-x,
+    conic-gradient(from -26.565deg at 87.5% 100%, var(--langit) 0 53deg, transparent 53.4deg) 0 0 /
+      calc(var(--fw) * 4) var(--fw) repeat-x;
+}
+
+/* Anything that scrolls. #ui has touch-action: none, so scrolling is switched back on here. */
+.kb-scroll {
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--teh) transparent;
+}
+
+/* ------------------------------------------------------------------ */
+/* Type                                                                */
+/* ------------------------------------------------------------------ */
+
+.kb .kb-h2 {
+  font-family: var(--display);
+  font-size: var(--f-l);
+  line-height: 1.1;
+}
+
+.kb .kb-h3 {
+  margin-bottom: calc(var(--u) * 0.4);
+  font-size: var(--f-s);
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.kb .kb-lede {
+  max-width: 40em;
+  margin-bottom: calc(var(--u) * 0.7);
+  font-size: var(--f-s);
+  color: var(--ink-soft);
+}
+
+.kb .kb-fine {
+  font-size: var(--f-xs);
+  color: var(--ink-soft);
+}
+
+.kb-ico {
+  display: block;
+  flex: none;
+  width: calc(var(--u) * 1.5);
+  height: calc(var(--u) * 1.5);
+}
+
+/* ------------------------------------------------------------------ */
+/* Buttons: painted signboards that press down into their shadow       */
+/* ------------------------------------------------------------------ */
+
+.kb .kb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: calc(var(--u) * 0.3) calc(var(--u) * 1.2);
+  font-family: var(--display);
+  font-size: var(--f-m);
+  line-height: 1.1;
+  text-align: center;
+  color: var(--ink);
+  background: var(--kunyit);
+  border: var(--line) solid var(--ink);
+  border-radius: var(--r);
+  box-shadow: 0 var(--drop) 0 var(--ink);
+  cursor: pointer;
+  transition:
+    transform 0.06s,
+    box-shadow 0.06s;
+}
+.kb .kb-btn:active:not(:disabled) {
+  transform: translateY(var(--drop));
+  box-shadow: 0 0 0 var(--ink);
+}
+.kb .kb-btn:disabled {
+  color: var(--ink-soft);
+  background: var(--paper-3);
+  box-shadow: none;
+  transform: translateY(var(--drop));
+  opacity: 0.7;
+  cursor: default;
+}
+.kb .kb-btn--big {
+  min-height: calc(var(--tap) * 1.12);
+  padding-inline: calc(var(--u) * 1.8);
+  font-size: var(--f-l);
+}
+.kb .kb-btn--small {
+  padding-inline: var(--u);
+  font-size: var(--f-s);
+}
+.kb .kb-btn--plain {
+  background: var(--cream);
+}
+.kb .kb-btn--go {
+  background: var(--pandan);
+}
+.kb .kb-btn--danger {
+  color: var(--cream);
+  background: var(--sambal);
+}
+.kb .kb-btn--choice {
+  justify-content: flex-start;
+  padding: calc(var(--u) * 0.5) calc(var(--u) * 1.1);
+  font-family: var(--text);
+  font-weight: 700;
+  text-align: left;
+  background: var(--cream);
+}
+
+.kb-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap);
+}
+
+/* Square icon buttons: menu, pause, close. */
+.kb .kb-iconbtn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--tap);
+  height: var(--tap);
+  color: var(--ink);
+  background: var(--cream);
+  border: var(--line) solid var(--ink);
+  border-radius: var(--r);
+  box-shadow: 0 var(--drop) 0 var(--ink);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.kb .kb-iconbtn:active {
+  transform: translateY(var(--drop));
+  box-shadow: 0 0 0 var(--ink);
+}
+.kb-iconbtn__badge,
+.kb-tab__badge {
+  position: absolute;
+  top: calc(var(--u) * -0.45);
+  right: calc(var(--u) * -0.45);
+  display: none;
+  min-width: calc(var(--u) * 1.6);
+  padding: 0 calc(var(--u) * 0.3);
+  font-family: var(--text);
+  font-size: var(--f-xs);
+  font-weight: 700;
+  line-height: calc(var(--u) * 1.4);
+  text-align: center;
+  color: var(--cream);
+  background: var(--sambal);
+  border: var(--line) solid var(--ink);
+  border-radius: 999px;
+}
+.kb-iconbtn__badge.is-on,
+.kb-tab__badge.is-on {
+  display: block;
+}
+
+/* ------------------------------------------------------------------ */
+/* Form parts                                                          */
+/* ------------------------------------------------------------------ */
+
+.kb-field {
+  display: grid;
+  grid-template-columns: calc(var(--u) * 5.2) minmax(0, 1fr);
+  align-items: center;
+  gap: calc(var(--u) * 0.2) calc(var(--u) * 0.7);
+}
+.kb-field__label {
+  font-size: var(--f-s);
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.kb .kb-input {
+  width: 100%;
+  min-height: var(--tap);
+  margin: 0;
+  padding: 0 calc(var(--u) * 0.9);
+  /* 16px or more, so iOS does not zoom the page when the field is focused. */
+  font: 700 max(16px, var(--f-l)) / 1.2 var(--text);
+  color: var(--ink);
+  background: #fff;
+  border: var(--line) solid var(--ink);
+  border-radius: var(--r);
+  outline: none;
+  /* The page turns text selection off; a text field needs it back or iOS will not type. */
+  -webkit-user-select: text;
+  user-select: text;
+  touch-action: manipulation;
+}
+.kb .kb-input::placeholder {
+  color: var(--teh);
+  font-weight: 500;
+}
+.kb .kb-input:focus {
+  box-shadow: 0 0 0 var(--line) var(--kunyit);
+}
+
+.kb-swatches {
+  display: flex;
+  flex-wrap: wrap;
+}
+.kb .kb-swatch {
+  display: grid;
+  place-items: center;
+  width: var(--tap);
+  height: var(--tap);
+  cursor: pointer;
+}
+.kb-swatch__dot {
+  width: 70%;
+  height: 70%;
+  border: var(--line) solid var(--ink);
+  border-radius: 50%;
+  transition: transform 0.08s;
+}
+.kb-swatch.is-on .kb-swatch__dot {
+  transform: scale(0.84);
+  box-shadow:
+    0 0 0 var(--line) var(--cream),
+    0 0 0 calc(var(--line) * 2.4) var(--ink);
+}
+
+.kb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.45);
+}
+.kb .kb-chip {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: 0 calc(var(--u) * 0.95);
+  font-size: var(--f-s);
+  font-weight: 700;
+  background: var(--cream);
+  border: var(--line) solid var(--ink);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.kb .kb-chip.is-on {
+  color: var(--cream);
+  background: var(--ink);
+}
+.kb .kb-chip--tall {
+  align-items: flex-start;
+  padding: calc(var(--u) * 0.3) calc(var(--u) * 0.9);
+  border-radius: var(--r);
+  text-align: left;
+}
+.kb-chip__sub {
+  font-size: var(--f-xs);
+  font-weight: 400;
+  opacity: 0.85;
+}
+
+.kb-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.3);
+}
+.kb-tag {
+  display: inline-block;
+  padding: calc(var(--u) * 0.1) calc(var(--u) * 0.5);
+  font-family: var(--text);
+  font-size: var(--f-xs);
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+  color: var(--ink);
+  background: var(--paper-2);
+  border-radius: calc(var(--u) * 0.35);
+}
+.kb-tag--good {
+  background: var(--pandan);
+}
+.kb-tag--you {
+  margin-left: calc(var(--u) * 0.4);
+  background: var(--kunyit);
+}
+.kb-tag--quiet {
+  color: var(--ink-soft);
+}
+.kb-tag--shot {
+  color: var(--cream);
+  background: var(--sambal-deep);
+}
+.kb-tag--dribble {
+  background: var(--langit);
+}
+
+/* Option cards: a name and one line that explains it. */
+.kb-opts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: calc(var(--u) * 0.6);
+}
+.kb-opts--stack {
+  grid-template-columns: 1fr;
+  margin-top: calc(var(--u) * 0.6);
+}
+.kb .kb-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: calc(var(--u) * 0.12);
+  min-height: var(--tap);
+  padding: calc(var(--u) * 0.5) calc(var(--u) * 0.85);
+  text-align: left;
+  background: var(--cream);
+  border: var(--line) solid var(--ink);
+  border-radius: var(--r);
+  cursor: pointer;
+}
+.kb .kb-opt.is-on {
+  background: var(--kunyit);
+  box-shadow: inset 0 0 0 var(--line) var(--ink);
+}
+.kb-opt__name {
+  font-family: var(--display);
+  font-size: var(--f-m);
+  line-height: 1.15;
+}
+.kb-opt__line {
+  font-size: var(--f-s);
+  line-height: 1.3;
+  color: var(--ink-soft);
+}
+.kb-opt.is-on .kb-opt__line {
+  color: var(--ink);
+}
+
+/* Position cards (creator and menu). */
+.kb-poscards {
+  display: grid;
+  gap: calc(var(--u) * 0.55);
+}
+/* One row per card: name and bonus on the first line, what the role does underneath. */
+.kb .kb-poscard {
+  display: grid;
+  grid-template-columns: minmax(min-content, 1fr) auto;
+  align-items: center;
+  gap: calc(var(--u) * 0.2) calc(var(--u) * 0.6);
+  width: 100%;
+  min-height: var(--tap);
+  padding: calc(var(--u) * 0.6) calc(var(--u) * 0.85);
+  text-align: left;
+  background: var(--cream);
+  border: var(--line) solid var(--ink);
+  border-radius: var(--r);
+  cursor: pointer;
+}
+.kb .kb-poscard.is-on {
+  background: var(--kunyit);
+  box-shadow: inset 0 0 0 var(--line) var(--ink);
+}
+.kb .kb-poscard--static {
+  margin-bottom: calc(var(--u) * 0.6);
+  background: var(--paper-2);
+  border-color: transparent;
+  cursor: default;
+}
+.kb-poscard__name {
+  grid-area: 1 / 1;
+  font-family: var(--display);
+  font-size: var(--f-m);
+  line-height: 1.15;
+}
+.kb-poscard .kb-tags {
+  grid-area: 1 / 2;
+  justify-content: flex-end;
+}
+.kb-poscard__blurb {
+  grid-area: 2 / 1 / 3 / 3;
+  font-size: var(--f-s);
+  line-height: 1.3;
+  color: var(--ink-soft);
+}
+.kb-poscard.is-on .kb-poscard__blurb {
+  color: var(--ink);
+}
+
+/* ------------------------------------------------------------------ */
+/* Bars                                                                */
+/* ------------------------------------------------------------------ */
+
+.kb-bar {
+  position: relative;
+  height: calc(var(--u) * 0.7);
+  min-height: 8px;
+  overflow: hidden;
+  background: #35334d;
+  border: var(--line) solid var(--ink);
+  border-radius: 999px;
+}
+.kb-bar__fill {
+  position: absolute;
+  inset: 0;
+  background: var(--kunyit);
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+.kb-bar--stamina .kb-bar__fill {
+  background: var(--pandan);
+}
+.kb-bar--stamina.is-low .kb-bar__fill {
+  background: var(--sambal);
+}
+.kb-bar--charge .kb-bar__fill {
+  background: linear-gradient(90deg, var(--kunyit), var(--sambal));
+}
+/* Result screens: the bar grows to --to once its row has been revealed. */
+.kb-bar--grow .kb-bar__fill {
+  transition: transform 0.7s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.kb-reveal.is-in .kb-bar--grow .kb-bar__fill {
+  transform: scaleX(var(--to, 0));
+}
+
+/* Rows that appear one by one on the result screens. */
+.kb-reveal {
+  opacity: 0;
+  transform: translateY(calc(var(--u) * 0.5));
+}
+.kb-reveal.is-in {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.18s,
+    transform 0.18s;
+}
+
+/* A rubber stamp: "You win!", "Passed", "New record!". */
+.kb-stamp {
+  display: inline-block;
+  padding: calc(var(--u) * 0.3) calc(var(--u) * 0.75);
+  font-family: var(--display);
+  font-size: var(--f-xl);
+  line-height: 1;
+  white-space: nowrap;
+  border: var(--line) solid var(--ink);
+  border-radius: calc(var(--u) * 0.5);
+  box-shadow: var(--drop) var(--drop) 0 var(--ink);
+  rotate: -3deg;
+}
+.kb-stamp--win {
+  background: var(--kunyit);
+}
+.kb-stamp--loss {
+  color: var(--cream);
+  background: var(--ink);
+}
+.kb-stamp--record {
+  color: var(--cream);
+  background: var(--sambal);
+  rotate: 4deg;
+}
+.kb-stamp--small {
+  font-size: var(--f-m);
+}
+
+/* Small shared blocks used by the menu. */
+.kb-sec {
+  margin-top: var(--u);
+}
+.kb-sec:first-child {
+  margin-top: 0;
+}
+.kb-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: calc(var(--u) * 0.45);
+}
+.kb-tiles--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.kb-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: calc(var(--u) * 0.45) calc(var(--u) * 0.3);
+  text-align: center;
+  background: var(--paper-2);
+  border-radius: calc(var(--u) * 0.5);
+}
+.kb-tile__value {
+  font-family: var(--display);
+  font-size: var(--f-l);
+  line-height: 1.15;
+}
+.kb-tile__label {
+  font-size: var(--f-xs);
+  color: var(--ink-soft);
+}
+.kb-empty {
+  max-width: 34em;
+  margin-bottom: var(--u);
+  padding: var(--u);
+  background: var(--paper-2);
+  border-radius: var(--r);
+}
+.kb-empty__title {
+  font-family: var(--display);
+  font-size: var(--f-l);
+}
+.kb .kb-empty__text {
+  font-size: var(--f-s);
+  color: var(--ink-soft);
+}
+
+/* ------------------------------------------------------------------ */
+/* Toasts                                                              */
+/* ------------------------------------------------------------------ */
+
+.kb-toasts {
+  position: absolute;
+  z-index: 30;
+  /* Below the objective plate and the top-right buttons. */
+  top: calc(var(--mt) + var(--u) * 4.8);
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--u) * 0.45);
+  width: max-content;
+  max-width: min(72vw, 36em);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+/* In a match the hint line sits under the scoreboard: toasts move below it. */
+.kb[data-hud='match'] .kb-toasts,
+.kb[data-hud='minigame'] .kb-toasts {
+  top: calc(var(--mt) + var(--u) * 5.8);
+}
+
+.kb-toast {
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--u) * 0.5);
+  max-width: 100%;
+  padding: calc(var(--u) * 0.4) calc(var(--u) * 0.85);
+  font-size: var(--f-s);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+  background: var(--cream);
+  border: var(--line) solid var(--ink);
+  border-radius: calc(var(--u) * 0.55);
+  box-shadow: var(--drop) var(--drop) 0 var(--ink);
+  rotate: -0.8deg;
+  animation: kb-toast-in 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
+}
+.kb-toast:nth-child(even) {
+  rotate: 0.7deg;
+}
+.kb-toast.is-out {
+  animation: kb-toast-out 0.2s ease-in both;
+}
+.kb-toast__lead {
+  font-weight: 700;
+  white-space: nowrap;
+}
+.kb-toast--good {
+  background: var(--pandan);
+}
+.kb-toast--bad {
+  color: var(--cream);
+  background: var(--sambal-deep);
+}
+.kb-toast--xp {
+  background: var(--kunyit);
+}
+.kb-toast--level {
+  align-items: center;
+  gap: calc(var(--u) * 0.9);
+  padding: calc(var(--u) * 0.55) calc(var(--u) * 1.1);
+  font-size: var(--f-m);
+  color: var(--cream);
+  background: var(--ink);
+  border-color: var(--kunyit);
+  box-shadow: var(--drop) var(--drop) 0 var(--sambal);
+}
+.kb-toast--level .kb-toast__lead {
+  font-family: var(--display);
+  font-size: var(--f-xl);
+  font-weight: 400;
+  line-height: 1;
+  color: var(--kunyit);
+}
+
+@keyframes kb-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--u) * -0.8)) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes kb-toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(calc(var(--u) * -0.5));
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Banner: "GOAL!"                                                     */
+/* ------------------------------------------------------------------ */
+
+.kb-banner {
+  position: absolute;
+  z-index: 31;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--u) * 0.7);
+  padding: 0 8vw;
+  text-align: center;
+  pointer-events: none;
+}
+.kb-banner.is-on {
+  display: flex;
+  animation: kb-banner var(--life, 1.8s) both;
+}
+.kb-banner__title {
+  font-family: var(--display);
+  font-size: clamp(40px, 15vmin, 150px);
+  line-height: 0.95;
+  color: var(--kunyit);
+  -webkit-text-stroke: 0.09em var(--ink);
+  paint-order: stroke fill;
+  text-shadow:
+    0.07em 0.08em 0 var(--sambal),
+    0.11em 0.12em 0 var(--ink);
+  rotate: -4deg;
+}
+.kb-banner__sub {
+  display: none;
+  padding: calc(var(--u) * 0.25) calc(var(--u) * 0.9);
+  font-size: var(--f-l);
+  font-weight: 700;
+  color: var(--cream);
+  background: var(--ink);
+  border-radius: calc(var(--u) * 0.4);
+}
+.kb-banner__sub.is-on {
+  display: block;
+}
+
+@keyframes kb-banner {
+  0% {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+  9% {
+    opacity: 1;
+    transform: scale(0.95);
+  }
+  14%,
+  86% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.05) translateY(-4%);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Fade and the portrait overlay                                       */
+/* ------------------------------------------------------------------ */
+
+.kb-fade {
+  position: absolute;
+  z-index: 50;
+  inset: 0;
+  background: var(--ink);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.32s linear;
+}
+.kb-fade.is-black {
+  opacity: 1;
+}
+
+.kb-rotate {
+  position: absolute;
+  z-index: 100;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--u);
+  padding: 8vw;
+  text-align: center;
+  color: var(--cream);
+  background: var(--ink);
+  pointer-events: auto;
+}
+/* Touch devices only. Keep this query the same as portraitQuery in index.ts. */
+@media (orientation: portrait) and (pointer: coarse) {
+  .kb-rotate {
+    display: flex;
+  }
+}
+.kb-rotate__phone {
+  display: grid;
+  place-items: center;
+  width: calc(var(--u) * 5.4);
+  height: calc(var(--u) * 9.4);
+  margin-bottom: var(--u);
+  border: calc(var(--line) * 1.5) solid var(--cream);
+  border-radius: var(--u);
+  animation: kb-turn 2.6s ease-in-out infinite;
+}
+.kb-rotate__screen {
+  width: 78%;
+  height: 84%;
+  background: var(--kunyit);
+  border-radius: calc(var(--u) * 0.4);
+}
+.kb-rotate__title {
+  font-family: var(--display);
+  font-size: var(--f-xl);
+  line-height: 1.1;
+  color: var(--kunyit);
+}
+.kb .kb-rotate__text {
+  max-width: 24em;
+  font-size: var(--f-m);
+}
+@keyframes kb-turn {
+  0%,
+  20% {
+    transform: rotate(0);
+  }
+  55%,
+  100% {
+    transform: rotate(-90deg);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Reduced motion                                                      */
+/* ------------------------------------------------------------------ */
+
+@media (prefers-reduced-motion: reduce) {
+  .kb *:not(.kb-fade),
+  .kb *::before,
+  .kb *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  /* The banner hides at the end of its animation; without motion it simply shows, then goes. */
+  .kb .kb-banner.is-on {
+    animation: none;
+  }
+  /* A phone frozen on its side is still a clear picture of what to do. */
+  .kb .kb-rotate__phone {
+    animation: none;
+    transform: rotate(-90deg);
+  }
+}
