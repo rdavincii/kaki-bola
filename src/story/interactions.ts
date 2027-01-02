@@ -267,14 +267,14 @@ function host(id: keyof typeof PRACTICE, kind: MinigameKind): Handler {
   return async (d) => {
     const text = PRACTICE[id];
     const skill = skillsToLearn(d.state, id)[0];
-    const taught = skill ? undefined : skillOf(id);
+    const taught = (Object.keys(SKILLS) as SkillId[]).filter((s) => SKILLS[s].teacherId === id && d.state.unlockedSkills.includes(s)).pop();
 
     const choices: string[] = [];
     if (skill) choices.push(fill(LABELS.choice.learn, { skill: SKILLS[skill].name }));
     const free = choices.length;
     choices.push(text.free, LABELS.choice.notNow);
 
-    // Once their move is taught they greet the player as a student.
+    // Once a move is taught they greet the player as a student, by the latest one.
     const pick = await d.ask(taught ? SKILL_TEXT[taught].learned : text.open, choices);
     if (skill && pick === 0) {
       await teach(d, skill);

@@ -134,10 +134,11 @@ export function createEngine(canvas: HTMLCanvasElement, initialQuality: Quality)
     },
 
     start(tick) {
-      let last = performance.now();
-      renderer.setAnimationLoop(() => {
-        const now = performance.now();
-        const dt = Math.min(Math.max((now - last) / 1000, 0), MAX_DT);
+      // The browser's own timestamp of the frame: it is evenly spaced. The clock at the moment
+      // this callback gets to run is not, and movement measured with it judders.
+      let last = -1;
+      renderer.setAnimationLoop((now: number) => {
+        const dt = last < 0 ? 0 : Math.min(Math.max((now - last) / 1000, 0), MAX_DT);
         last = now;
         time += dt;
         tick(dt);

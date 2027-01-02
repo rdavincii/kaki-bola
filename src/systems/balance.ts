@@ -30,9 +30,9 @@ export const MAX_LEVEL = 10;
  * - Total to level 7 is 1300 and to level 8 is 1780: a main-story-only career earns about
  *   1600 XP and so finishes in the middle of level 7. It reaches level 6 (the last skill
  *   requirement) before the final.
- * - Total to level 10 is 2980: only a player who also does the side content gets there.
+ * - Total to level 10 is 3020: only a player who also does the side content gets there.
  */
-export const XP_TO_NEXT: readonly number[] = [60, 110, 170, 240, 320, 400, 480, 560, 640];
+export const XP_TO_NEXT: readonly number[] = [60, 110, 170, 240, 320, 400, 480, 580, 660];
 
 /* ------------------------------------------------------------------ */
 /* Attributes                                                          */

@@ -51,13 +51,42 @@ export const TUNE = {
   PLAYER_RADIUS: 0.34,
   /** Two players cannot stand closer than this. */
   PLAYER_MIN_SEP: 0.62,
+  /** ...except past someone beaten by a roulette or a nutmeg. */
+  SLIP_SEP: 0.45,
   /** Jog speed = SPEED_BASE + SPEED_PER_PACE * pace/99, m/s. */
   SPEED_BASE: 4.0,
   SPEED_PER_PACE: 2.4,
   SPRINT_MULT: 1.32,
-  /** m/s^2. High on purpose: the player answers the stick at once. */
+  /**
+   * Momentum. true: speed builds up and runs out over a few steps, a run bends into a turn, and
+   * turning right round takes a planted foot. false: the old model, the same push in every direction.
+   */
+  MOMENTUM: true,
+  /** Push from standing and at sprint speed, m/s^2; in between it falls in a straight line. */
+  ACCEL_START: 30,
+  ACCEL_END: 12,
+  /** Slowing down with the stick at rest, or to a slower speed. */
+  BRAKE: 24,
+  /** A share of all of this is left with the ball at the feet. */
+  PUSH_WITH_BALL: 0.82,
+  /** Sideways hold of the boots, m/s^2: how tightly a run bends. With the ball at dribbling 0 and 99. */
+  GRIP: 32,
+  GRIP_BALL_MIN: 0.85,
+  GRIP_BALL_MAX: 1,
+  /** Share of the speed aimed for while the run is a quarter turn off the stick. */
+  TURN_SCRUB: 0.7,
+  /** Sharper than this (cosine) and faster than this, a turn is a plant: brake, then push off. */
+  PLANT_COS: -0.5,
+  PIVOT_SPEED: 1.5,
+  PLANT_DECEL: 42,
+  PLANT_TURN_RATE: 7,
+  /** Skill moves reach their speed at this rate instead of at once. */
+  SKILL_ACCEL: 80,
+  /** The old model, and the push out of a roulette. */
   ACCEL: 30,
   ACCEL_WITH_BALL: 25,
+  ROULETTE_EXIT_TIME: 0.12,
+  ROULETTE_EXIT_ACCEL: 40,
   /** Facing turn rates, rad/s. */
   TURN_RATE: 16,
   TURN_WITH_BALL_MIN: 9,
@@ -109,8 +138,9 @@ export const TUNE = {
   /** Extra reach while sprinting; good dribblers cut it by DRIBBLE_SPRINT_CTRL. */
   DRIBBLE_LOOSE_SPRINT: 0.55,
   DRIBBLE_SPRINT_CTRL: 0.7,
-  /** Metres run per touch. */
-  DRIBBLE_STRIDE: 1.7,
+  /** Metres run per touch: this much, and more for every m/s. The running rig puts a boot to each. */
+  TOUCH_STRIDE: 0.47,
+  TOUCH_STRIDE_PER_SPEED: 0.28,
   /** How fast the ball catches up with the feet after a turn, 1/s. */
   DRIBBLE_RATE_MIN: 11,
   DRIBBLE_RATE_MAX: 22,
@@ -231,14 +261,17 @@ export const TUNE = {
   STEPOVER_ANGLE: 0.7,
   STEPOVER_STEER: 0.3,
   /** Lane change: sideways speed for a moment, the run carries on. */
-  LANE_TIME: 0.28,
+  LANE_TIME: 0.31,
   LANE_SPEED: 5.6,
   LANE_KEEP: 0.85,
   /** Drag back: straight back with the ball under the sole. */
-  DRAG_TIME: 0.3,
+  DRAG_TIME: 0.38,
   DRAG_SPEED: 4.6,
   /** Feint: a burst at this angle, and a moment's doubt for whoever watched it. */
   FEINT_TIME: 0.4,
+  /** The weight goes the wrong way for this long first, at this speed. */
+  FEINT_FAKE: 0.1,
+  FEINT_FAKE_SPEED: 1.6,
   FEINT_ANGLE: 0.85,
   FEINT_BURST: 1.05,
   FEINT_RANGE: 2.2,
@@ -257,6 +290,30 @@ export const TUNE = {
   ROULETTE_EXIT_SPEED: 1.0,
   ROULETTE_BALL_DIST: 0.3,
   ROULETTE_STUN_MULT: 1.8,
+  /**
+   * Nutmeg. The stick lights up when a defender is between NEAR and LIT metres in front (within
+   * LIT_COS of where the carrier is heading) and not turned away. Pressed, it waits for the moment:
+   * closer than FIRE, facing the carrier, and not running backward faster than MEG_RETREAT.
+   */
+  MEG_NEAR: 0.8,
+  MEG_LIT: 3.6,
+  MEG_LIT_COS: 0.77,
+  MEG_LIT_FACING: 0,
+  MEG_FIRE: 2.6,
+  MEG_FIRE_FACING: 0.31,
+  MEG_RETREAT: 2.5,
+  /** Room needed behind the defender. */
+  MEG_ROOM: 1.2,
+  /** Speed of the ball: this much, and more for a defender further away. */
+  MEG_SPEED: 5.4,
+  MEG_SPEED_PER_M: 0.9,
+  /** The defender stands this long, and cannot touch the ball this long. */
+  MEG_STUN: 0.75,
+  MEG_NO_TOUCH: 0.9,
+  /** The carrier passes this far to the side, steered for this long at the most. */
+  MEG_WIDE: 0.85,
+  MEG_TIME: 1.1,
+  MEG_PROTECT: 0.3,
   /** Upward launch speed of the flick: apex about 2 m, over any head. */
   RAINBOW_VY: 8.2,
   RAINBOW_DIST: 4.2,
@@ -362,6 +419,8 @@ export interface SimPlayer extends MPlayer {
   sprinting: boolean;
   /** Emptied the stamina bar; cannot sprint until it recovers a little. */
   winded: boolean;
+  /** Braking hard to turn round (the view puts a foot down in front). */
+  planting: boolean;
   /** Seconds left of activeSkill. */
   skillTime: number;
   /** Side of the move in progress: -1 left, +1 right, 0 straight. */
@@ -385,6 +444,10 @@ export interface SimPlayer extends MPlayer {
   /** Teammate who passed to this player, for assists. -1 none. */
   feeder: number;
   feedTime: number;
+  /** Seconds left of the push out of a roulette. */
+  exitPush: number;
+  /** Who was nutmegged, or -1. */
+  megVictim: number;
   /** Formation shape: depth (-1 own line .. +1 theirs) and lane (-1 .. +1 of the half width). */
   baseU: number;
   baseLane: number;
@@ -439,6 +502,8 @@ export type SimEventType =
   | 'tackleMiss'
   /** player started a skill move. skill = which. */
   | 'skill'
+  /** player put the ball through the legs of other. */
+  | 'nutmeg'
   /** player was wrong-footed (value 0) or knocked over (value 1). other = who did it. */
   | 'stun'
   /** player called for the ball. */
@@ -505,6 +570,11 @@ export interface MatchSim {
   setBrain(team: 0 | 1, brain: AiBrain | null): void;
   /** Hand one player to the user (index into world.players), or -1 for nobody. */
   setHuman(index: number): void;
+  /**
+   * The opponent the player at `index` could nutmeg, as an index, or -1. moveX, moveZ: the stick.
+   * now = true: this very moment. false: near enough to get ready.
+   */
+  nutmegTarget(index: number, moveX: number, moveZ: number, now: boolean): number;
   /** The player at `index` calls for the ball (world.callerId) for a short while. */
   callForBall(index: number): void;
   /** Leave the intro: place the first kickoff. */
@@ -683,6 +753,9 @@ export function createMatchSim(setup: SimSetup): MatchSim {
         index: players.length,
         sprinting: false,
         winded: false,
+      planting: false,
+        exitPush: 0,
+        megVictim: -1,
         skillTime: 0,
         skillSide: 0,
         skillSpeed: 0,
@@ -854,6 +927,11 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     ball.y = R;
     p.hasBall = true;
     p.dribblePhase = 0;
+    if (p.activeSkill === 'nutmeg') {
+      p.activeSkill = null;
+      p.skillTime = 0;
+      p.protect = T.MEG_PROTECT;
+    }
     markTouch(p);
     if (world.callerId === p.id) {
       world.callerId = null;
@@ -869,7 +947,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       ball.ownerId = null;
     }
     // A dribble skill ends with the ball. The rainbow flick carries on through its flight.
-    if (p.activeSkill !== null && p.activeSkill !== 'rainbow') {
+    if (p.activeSkill !== null && p.activeSkill !== 'rainbow' && p.activeSkill !== 'nutmeg') {
       p.activeSkill = null;
       p.skillTime = 0;
     }
@@ -1264,6 +1342,111 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     }
   }
 
+  function megTarget(p: SimPlayer, moveX: number, moveZ: number, now: boolean): number {
+    const len = hyp(moveX, moveZ);
+    const aimed = len > 0.25;
+    const ax = aimed ? moveX / len : Math.sin(p.facing);
+    const az = aimed ? moveZ / len : Math.cos(p.facing);
+    let best = -1;
+    let bestD: number = now ? T.MEG_FIRE : T.MEG_LIT;
+    for (let i = 0; i < n; i++) {
+      const q = players[i];
+      if (q.team === p.team) continue;
+      const dx = q.x - p.x;
+      const dz = q.z - p.z;
+      const d = hyp(dx, dz);
+      if (d < T.MEG_NEAR || d >= bestD) continue;
+      const ux = dx / d;
+      const uz = dz / d;
+      // With the stick at rest the nearest one will do, wherever they stand.
+      if (aimed && ux * ax + uz * az < T.MEG_LIT_COS) continue;
+      if (-(ux * Math.sin(q.facing) + uz * Math.cos(q.facing)) < (now ? T.MEG_FIRE_FACING : T.MEG_LIT_FACING)) continue;
+      if (now && q.vx * ux + q.vz * uz > T.MEG_RETREAT) continue;
+      if (Math.abs(q.x + ux * T.MEG_ROOM) > hl - R || Math.abs(q.z + uz * T.MEG_ROOM) > hw - R) continue;
+      best = i;
+      bestD = d;
+    }
+    return best;
+  }
+
+  function doNutmeg(p: SimPlayer, victim: SimPlayer, it: PlayerIntent): void {
+    const dx = victim.x - p.x;
+    const dz = victim.z - p.z;
+    const d = Math.max(0.01, hyp(dx, dz));
+    const ux = dx / d;
+    const uz = dz / d;
+    // Round the side the stick leans to, else the one with more room. Right of (x, z) is (-z, x).
+    let lean = -it.moveX * uz + it.moveZ * ux;
+    if (!(Math.abs(lean) > 0.25)) {
+      lean = 0;
+      for (let i = 0; i < n; i++) {
+        const q = players[i];
+        if (q.team === p.team || q === victim) continue;
+        const qx = q.x - victim.x;
+        const qz = q.z - victim.z;
+        if (qx * qx + qz * qz < 16) lean -= -qx * uz + qz * ux;
+      }
+      if (Math.abs(victim.z) > hw - 1.6) lean = -victim.z * ux;
+      if (lean === 0) lean = 1;
+    }
+    const speed = T.MEG_SPEED + T.MEG_SPEED_PER_M * d;
+    releaseBall(p);
+    p.facing = Math.atan2(ux, uz);
+    ball.x = p.x + ux * 0.5;
+    ball.z = p.z + uz * 0.5;
+    ball.y = R;
+    ball.vx = ux * speed;
+    ball.vz = uz * speed;
+    ball.vy = 0;
+    ball.curlTime = 0;
+    ball.heavy = false;
+    ball.passTargetId = null;
+    markTouch(p);
+    lastKick = KICK_NONE;
+    lastKicker = -1;
+    timers.stuck = 0;
+    p.noTouch = T.KICK_NO_TOUCH;
+    p.activeSkill = 'nutmeg';
+    p.skillTime = T.MEG_TIME;
+    p.skillSide = lean > 0 ? 1 : -1;
+    p.megVictim = victim.index;
+    victim.stun = Math.max(victim.stun, T.MEG_STUN);
+    victim.noTouch = T.MEG_NO_TOUCH;
+    victim.lungeTime = 0;
+    victim.vx *= 0.3;
+    victim.vz *= 0.3;
+    victim.facing = Math.atan2(-ux, -uz);
+    emit('nutmeg', p.index, victim.index, p.team, 0, 'nutmeg');
+  }
+
+  /** The way round a nutmegged defender and on to the ball. Writes into `steer`; false = the stick decides. */
+  const steer = { x: 0.5, z: 0.5 };
+  function steerNutmeg(p: SimPlayer, mx: number, mz: number, len: number): boolean {
+    const q = players[p.megVictim];
+    const f = hyp(ball.vx, ball.vz);
+    // Where the ball goes: along its own line.
+    const ux = f > 0.1 ? ball.vx / f : Math.sin(p.facing);
+    const uz = f > 0.1 ? ball.vz / f : Math.cos(p.facing);
+    let tx: number;
+    let tz: number;
+    if ((p.x - q.x) * ux + (p.z - q.z) * uz < 0.1) {
+      tx = q.x - uz * p.skillSide * T.MEG_WIDE + ux * 0.25;
+      tz = q.z + ux * p.skillSide * T.MEG_WIDE + uz * 0.25;
+    } else {
+      tx = ball.x + ball.vx * 0.15;
+      tz = ball.z + ball.vz * 0.15;
+    }
+    const dx = tx - p.x;
+    const dz = tz - p.z;
+    const d = hyp(dx, dz);
+    if (d < 0.05) return false;
+    // Past the defender, a stick that clearly asks for somewhere else is obeyed.
+    if (len > 0.5 && (mx * dx + mz * dz) / (len * d) < 0.2 && p.skillTime < T.MEG_TIME - 0.35) return false;
+    steer.x = dx / d;
+    steer.z = dz / d;
+    return true;
+  }
+
   function doSkill(p: SimPlayer, id: MoveId, it: PlayerIntent, sideIn: number): boolean {
     if (!p.hasBall || p.skillCooldown > 0) return false;
     // The user strings moves together: a step-over may flow into the next one.
@@ -1275,6 +1458,9 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     const slot = MOVE_IDS.indexOf(id);
     if (p.moveCooldown[slot] > 0) return false;
     const side = sideIn > 0 ? 1 : sideIn < 0 ? -1 : 0;
+    // A nutmeg waits for its moment; until then the press is neither used nor spent.
+    const victim = id === 'nutmeg' ? megTarget(p, it.moveX, it.moveZ, true) : -1;
+    if (id === 'nutmeg' && victim < 0) return false;
     // One move at a time for the AI, as its difficulty was tuned. The user waits per move.
     if (p.human || isBasicMove(id)) {
       p.moveCooldown[slot] = def.cooldown;
@@ -1284,6 +1470,10 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     }
     p.skillSide = side;
     stats.team[p.team].skills++;
+    if (id === 'nutmeg') {
+      doNutmeg(p, players[victim], it);
+      return true;
+    }
     emit('skill', p.index, -1, p.team, 0, id);
 
     switch (id) {
@@ -1452,6 +1642,48 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     if (p.protect > 0) p.protect = Math.max(0, p.protect - dt);
   }
 
+  /** Bring the velocity toward (tx, tz) by at most `amount`. */
+  function approach(p: SimPlayer, tx: number, tz: number, amount: number): void {
+    const dx = tx - p.vx;
+    const dz = tz - p.vz;
+    const d = hyp(dx, dz);
+    const k = d > amount ? amount / d : 1;
+    p.vx += dx * k;
+    p.vz += dz * k;
+  }
+
+  /** Velocity and facing for a run toward the unit stick direction (ux, uz) at speed `want`. */
+  function run(p: SimPlayer, ux: number, uz: number, want: number): void {
+    const v = hyp(p.vx, p.vz);
+    const ctrl = a01(p.attrs.dribbling);
+    const push = p.hasBall ? T.PUSH_WITH_BALL : 1;
+    const turnRate = p.hasBall ? lerp(T.TURN_WITH_BALL_MIN, T.TURN_WITH_BALL_MAX, ctrl) : T.TURN_RATE;
+    const heading = Math.atan2(ux, uz);
+    const cos = v > 0.01 ? (p.vx * ux + p.vz * uz) / v : 1;
+    const accel = lerp(T.ACCEL_START, T.ACCEL_END, clamp(v / p.sprintSpeed, 0, 1)) * push;
+
+    if (v > T.PIVOT_SPEED && cos < T.PLANT_COS) {
+      // Right round: the front foot goes down and takes the speed off before the push the other way.
+      p.planting = true;
+      slow(p, T.PLANT_DECEL * push * dt);
+      p.facing = turnToward(p.facing, heading, T.PLANT_TURN_RATE * dt);
+      return;
+    }
+    if (v < T.PIVOT_SPEED) {
+      // Hardly moving: step off in any direction.
+      approach(p, ux * want, uz * want, accel * dt);
+    } else {
+      // Carve: the run bends toward the stick, and gives up some speed while it does.
+      const grip = T.GRIP * (p.hasBall ? lerp(T.GRIP_BALL_MIN, T.GRIP_BALL_MAX, ctrl) : 1);
+      const way = turnToward(Math.atan2(p.vx, p.vz), heading, (grip / v) * dt);
+      const aim = want * (1 - (1 - T.TURN_SCRUB) * clamp(1 - cos, 0, 1));
+      const next = aim > v ? Math.min(aim, v + accel * dt) : Math.max(aim, v - T.BRAKE * push * dt);
+      p.vx = Math.sin(way) * next;
+      p.vz = Math.cos(way) * next;
+    }
+    p.facing = turnToward(p.facing, heading, turnRate * dt);
+  }
+
   function movePlayer(p: SimPlayer, it: PlayerIntent): void {
     let mx = it.moveX;
     let mz = it.moveZ;
@@ -1489,6 +1721,9 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     }
 
     let sprinting = false;
+    p.planting = false;
+    if (p.exitPush > 0) p.exitPush = Math.max(0, p.exitPush - dt);
+    const ease = T.MOMENTUM ? T.SKILL_ACCEL * dt : Infinity;
 
     if (p.stun > 0) {
       p.stun = Math.max(0, p.stun - dt);
@@ -1510,19 +1745,27 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       }
     } else if (p.activeSkill === 'roulette') {
       const sp = p.maxSpeed * T.ROULETTE_SPEED;
-      p.vx = p.lungeDX * sp;
-      p.vz = p.lungeDZ * sp;
+      approach(p, p.lungeDX * sp, p.lungeDZ * sp, ease);
     } else if (p.activeSkill === 'lanechange') {
-      p.vx = Math.sin(p.facing) * p.skillSpeed + p.lungeDX * T.LANE_SPEED;
-      p.vz = Math.cos(p.facing) * p.skillSpeed + p.lungeDZ * T.LANE_SPEED;
+      approach(p, Math.sin(p.facing) * p.skillSpeed + p.lungeDX * T.LANE_SPEED, Math.cos(p.facing) * p.skillSpeed + p.lungeDZ * T.LANE_SPEED, ease);
     } else if (p.activeSkill === 'dragback') {
-      p.vx = -Math.sin(p.facing) * T.DRAG_SPEED;
-      p.vz = -Math.cos(p.facing) * T.DRAG_SPEED;
+      approach(p, -Math.sin(p.facing) * T.DRAG_SPEED, -Math.cos(p.facing) * T.DRAG_SPEED, ease);
     } else if (p.activeSkill === 'feint') {
-      const sp = p.sprintSpeed * T.FEINT_BURST;
-      p.vx = p.lungeDX * sp;
-      p.vz = p.lungeDZ * sp;
-      p.facing = turnToward(p.facing, Math.atan2(p.lungeDX, p.lungeDZ), T.TURN_RATE * dt);
+      if (p.skillTime > T.FEINT_TIME - T.FEINT_FAKE) {
+        // Sell it: the run keeps most of its pace and the weight goes to the wrong side.
+        const s = -p.skillSide * T.FEINT_FAKE_SPEED;
+        const keep = Math.max(0, p.vx * Math.sin(p.facing) + p.vz * Math.cos(p.facing));
+        approach(p, Math.sin(p.facing) * keep - Math.cos(p.facing) * s, Math.cos(p.facing) * keep + Math.sin(p.facing) * s, ease);
+      } else {
+        const sp = p.sprintSpeed * T.FEINT_BURST;
+        approach(p, p.lungeDX * sp, p.lungeDZ * sp, ease);
+        p.facing = turnToward(p.facing, Math.atan2(p.lungeDX, p.lungeDZ), T.TURN_RATE * dt);
+      }
+    } else if (p.activeSkill === 'nutmeg' && steerNutmeg(p, mx, mz, len)) {
+      const sp = p.sprintSpeed * 1.05;
+      approach(p, steer.x * sp, steer.z * sp, (ease === Infinity ? 1 : 0.6) * T.SKILL_ACCEL * dt);
+      p.facing = turnToward(p.facing, Math.atan2(steer.x, steer.z), T.TURN_RATE * dt);
+      sprinting = true;
     } else {
       if (p.activeSkill === 'stepover' && p.skillSide !== 0 && p.skillTime > T.STEPOVER_TIME - T.STEPOVER_STEER) {
         // The side was part of the pattern: leave that way before the stick takes over again.
@@ -1532,9 +1775,12 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       }
       if (rouletteExit && len > 0) {
         // Out of the spin facing the stick, already moving that way.
-        const sp = p.maxSpeed * T.ROULETTE_EXIT_SPEED;
-        p.vx = (mx / len) * sp;
-        p.vz = (mz / len) * sp;
+        if (T.MOMENTUM) p.exitPush = T.ROULETTE_EXIT_TIME;
+        else {
+          const sp = p.maxSpeed * T.ROULETTE_EXIT_SPEED;
+          p.vx = (mx / len) * sp;
+          p.vz = (mz / len) * sp;
+        }
         p.facing = Math.atan2(mx, mz);
       }
       const wantSprint = it.sprint && len > 0.5 && !p.winded && p.stamina > 0 && p.lock <= 0;
@@ -1544,22 +1790,20 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       else if (p.activeSkill === 'powershot') top *= T.POWERSHOT_MOVE;
       else if (p.lock > 0) top *= T.LOCK_MOVE;
 
-      const wx = mx * top;
-      const wz = mz * top;
-      let dvx = wx - p.vx;
-      let dvz = wz - p.vz;
-      const dv = hyp(dvx, dvz);
-      const maxDv = (p.hasBall ? T.ACCEL_WITH_BALL : T.ACCEL) * dt;
-      if (dv > maxDv) {
-        dvx *= maxDv / dv;
-        dvz *= maxDv / dv;
-      }
-      p.vx += dvx;
-      p.vz += dvz;
+      // The burst of a step-over and the way out of a spin push harder than a run does.
+      const forced = p.exitPush > 0 ? T.ROULETTE_EXIT_ACCEL : p.activeSkill === 'stepover' || p.activeSkill === 'powershot' ? T.ACCEL_WITH_BALL : 0;
+      const momentum = T.MOMENTUM && forced === 0;
+      if (!momentum) approach(p, mx * top, mz * top, (forced > 0 ? forced : p.hasBall ? T.ACCEL_WITH_BALL : T.ACCEL) * dt);
+      else if (len > 0) run(p, mx / len, mz / len, top * len);
+      else slow(p, T.BRAKE * (p.hasBall ? T.PUSH_WITH_BALL : 1) * dt);
 
       if (len > 0) {
+        if (momentum) {
+          // run() has turned the body along with the speed.
+        } else {
         const rate = p.hasBall ? lerp(T.TURN_WITH_BALL_MIN, T.TURN_WITH_BALL_MAX, a01(p.attrs.dribbling)) : T.TURN_RATE;
         p.facing = turnToward(p.facing, Math.atan2(mx, mz), rate * dt);
+        }
       } else if (!p.hasBall) {
         // Standing without the ball: watch it.
         const bx = ball.x - p.x;
@@ -1590,14 +1834,18 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     keepInside(p);
   }
 
+  const beating = (p: SimPlayer): boolean => p.activeSkill === 'roulette' || p.activeSkill === 'nutmeg';
+
   function separatePlayers(): void {
-    const min = T.PLAYER_MIN_SEP;
     for (let i = 0; i < n; i++) {
       const a = players[i];
       for (let j = i + 1; j < n; j++) {
         const b = players[j];
         // A rainbow flick is run through: the flicker is not held up by the body in front.
         if ((a.activeSkill === 'rainbow' || b.activeSkill === 'rainbow') && a.team !== b.team) continue;
+        // Beaten by a spin or a nutmeg: a shoulder's width is enough to get by.
+        const slip = a.team !== b.team && ((beating(a) && b.stun > 0) || (beating(b) && a.stun > 0));
+        const min = slip ? T.SLIP_SEP : T.PLAYER_MIN_SEP;
         let dx = b.x - a.x;
         let dz = b.z - a.z;
         const d2 = dx * dx + dz * dz;
@@ -1654,9 +1902,11 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       // Each touch pushes the ball ahead and the feet catch it up: looser at pace, tighter with skill.
       let loose = T.DRIBBLE_LOOSE_RUN * (1 - ctrl) * Math.min(1, sp / o.sprintSpeed);
       if (o.sprinting) loose += T.DRIBBLE_LOOSE_SPRINT * (1 - ctrl * T.DRIBBLE_SPRINT_CTRL);
-      o.dribblePhase += (sp * dt) / T.DRIBBLE_STRIDE;
+      o.dribblePhase += (sp * dt) / (T.TOUCH_STRIDE + T.TOUCH_STRIDE_PER_SPEED * sp);
       if (o.dribblePhase > 1) o.dribblePhase -= 1;
-      dist += loose * (0.5 - 0.5 * Math.cos(o.dribblePhase * TAU));
+      // The boot sends it off at once, then the runner gains on it until the next touch.
+      const u = o.dribblePhase;
+      dist += loose * 6 * u * (1 - u) * (1 - u);
     }
     const tx = o.x + Math.sin(o.facing) * dist;
     const tz = o.z + Math.cos(o.facing) * dist;
@@ -2327,6 +2577,11 @@ export function createMatchSim(setup: SimSetup): MatchSim {
 
     setHuman(index) {
       for (let i = 0; i < n; i++) players[i].human = i === index;
+    },
+
+    nutmegTarget(index, moveX, moveZ, now) {
+      const p = players[index];
+      return p && p.hasBall ? megTarget(p, moveX, moveZ, now) : -1;
     },
 
     callForBall(index) {

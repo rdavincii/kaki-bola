@@ -39,7 +39,7 @@ export const ATTR_MAX = 99;
 
 /** 'player' = the user drives only their own character. 'team' = the user drives whoever is on the ball. */
 export type ControlMode = 'player' | 'team';
-export type SkillId = 'stepover' | 'roulette' | 'rainbow' | 'powershot' | 'curveshot';
+export type SkillId = 'stepover' | 'nutmeg' | 'roulette' | 'rainbow' | 'powershot' | 'curveshot';
 /** Moves every player can do from the start. */
 export type BasicMoveId = 'lanechange' | 'dragback' | 'feint';
 /** Everything a player can do on the ball. Patterns and names are in src/data/moves.ts. */
@@ -406,18 +406,49 @@ export type OneShot =
   | 'rainbow'
   | 'lanechange'
   | 'dragback'
+  | 'feint'
+  | 'nutmeg'
+  /** The ball went through this one's legs. */
+  | 'nutmegged'
+  /** Sent the wrong way by a trick, still on their feet. */
+  | 'stumble'
   | 'celebrate'
   | 'wave'
   | 'fall';
+
+export interface ClipOptions {
+  /** The way the move leaves: -1 the character's left, +1 their right. Mirrors the clip. */
+  side?: -1 | 0 | 1;
+  /** Kicks and passes: seconds until the boot meets the ball. Missing = the clip's own wind-up. */
+  contactIn?: number;
+  /** Seconds the clip lasts, when its usual length does not suit. */
+  duration?: number;
+}
 
 export interface CharacterRig {
   /** Origin at the feet on the ground. Faces +Z at rotation.y = 0. Move and rotate this. */
   readonly root: THREE.Group;
   /** True while a one-shot is playing. */
   readonly busy: boolean;
+  /**
+   * 'idle', 'walk', 'run' and 'sprint' are one state to the rig: it measures how far root has
+   * moved since the last update and runs at that speed, so the feet never slide.
+   */
   setState(state: AnimState): void;
-  playOnce(anim: OneShot, onDone?: () => void): void;
-  /** Must be called every frame by whoever owns the rig. */
+  /**
+   * Play a one-shot. Tackle, fall and celebrate take the whole body. The others are laid over
+   * the run: the legs keep going, apart from the foot that does the work.
+   */
+  playOnce(anim: OneShot, onDone?: () => void, opts?: ClipOptions): void;
+  /**
+   * Where the ball is, in the same space as root.position, so that feet and eyes find it.
+   * weight: 1 on the ball, 0 when it is somebody else's. touch: the rhythm of the dribble, 0..1
+   * from one touch to the next, or -1. Lasts until the next call.
+   */
+  setBall(x: number, y: number, z: number, weight: number, touch: number): void;
+  /** Braking hard to turn round: the next foot is put down in front to push off from. */
+  setPlanting(on: boolean): void;
+  /** Call every frame, after moving root. */
   update(dt: number): void;
   /** Ground ring under the feet (selection / team colour). null hides it. */
   setRing(color: number | null): void;
@@ -767,6 +798,8 @@ export type ButtonConfig = Partial<
       stick?: boolean;
       /** Skill button only: a short line above the buttons, such as the move being drawn. */
       note?: { text: string; ok: boolean } | null;
+      /** Glows: now is the moment for what the label says. */
+      lit?: boolean;
     }
   >
 >;

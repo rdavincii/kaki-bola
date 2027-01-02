@@ -369,6 +369,8 @@ function completionistRoute(g: Game): { beforeRepeatables: number; pickupsAfterS
   football();
   minigame(g, 'juggle', 12, 10, 'recruit_meiling', "Mei Ling's juggling challenge (12)");
   g.p.recruit('meiling');
+  minigame(g, 'juggle', 11, SKILLS.nutmeg.challenge.goal, 'skill_nutmeg', 'Nutmeg challenge: juggle 10 (11)');
+  learn(g, 'nutmeg');
 
   match(g, 'match_flats', WIN(5, 1, 2, 1));
   pickupWin();

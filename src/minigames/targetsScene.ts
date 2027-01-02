@@ -13,7 +13,7 @@ import { PALETTE, type LightRig, addLights, angleDelta, clamp, damp, disposeObje
 import { LEVEL, Popups, Pulses, Shake, Sparks, cssColor, glowMat, setLevel } from './fx';
 import { buildTargetsPark } from './park';
 import { GOLD_SLOT, type Impact, TARGETS_CONFIG, type TargetKind, type TargetsEvent, TargetsGame } from './rules/targets';
-import { HudSync, attributeOf, banner, easeOutBack, playerLook, reportResult } from './shared';
+import { HudSync, KICK_NOW, attributeOf, banner, easeOutBack, playerLook, reportResult } from './shared';
 
 const TITLE = 'Sasar';
 const SKY: SkyPreset = 'day';
@@ -542,7 +542,7 @@ export function createTargetsScene(ctx: GameContext): GameScene<MinigameParams> 
         break;
 
       case 'shot': {
-        L.rig.playOnce('kick');
+        L.rig.playOnce('kick', undefined, KICK_NOW);
         ctx.audio.play('kick', { pitch: 0.88 + 0.35 * e.power, volume: 0.8 + 0.2 * e.power });
         L.shake.kick(0.12 + 0.18 * e.power);
         L.punch = 0.5 + 0.5 * e.power;

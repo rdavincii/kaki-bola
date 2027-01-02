@@ -16,6 +16,7 @@ const PATTERN: Record<MoveId, string> = {
   dragback: 'M12 4v16M7 15l5 5 5-5',
   feint: 'M14 18H4L20 6M12.5 5.5H20.5V13.5',
   stepover: 'M12 21V4M7 9l5-5 5 5',
+  nutmeg: 'M7 20V4M3.5 7.5L7 4l3.5 3.5M17 4v16M13 16l4 4 4-4',
   roulette: 'M20 12a8 8 0 1 1-3-6.2M17.5 1.8V6h-4.2',
   rainbow: 'M7 4v15M3.5 15.5L7 19l3.5-3.5M17 20V4M13 8l4-4 4 4',
   powershot: 'M12 3v17M7 15l5 5 5-5M8 3h8',

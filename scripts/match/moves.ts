@@ -33,6 +33,10 @@ const PATHS: [MoveId | null, number, P[]][] = [
   ['stepover', 0, [[0, 0], [0.1, 1]]],
   ['stepover', -1, [[0, 0], [0, 1], deg(-45)]],
   ['stepover', 1, [[0, 0], [0, 1], deg(45)]],
+  ['stepover', 0, [[0, 0], [0.1, 1], [0, 0.1]]],
+  ['stepover', 0, [[0, 0], [0, 1], [0.05, -0.3]]],
+  ['nutmeg', 0, [[0, 0], [0, 1], [0, -1]]],
+  ['nutmeg', 0, [[0, 0], [-0.1, 1], [0.15, -1]]],
   ['feint', 1, [[0, 0], [-1, 0], [1, 0]]],
   ['feint', 1, [[0, 0], [-1, 0], deg(45)]],
   ['feint', -1, [[0, 0], [1, 0], [-1, 0.1]]],
@@ -66,7 +70,7 @@ for (const [want, side, path] of PATHS) {
     const out = { side: 0 as -1 | 0 | 1 };
     const got = readPattern(reader, out);
     drawn++;
-    if (got !== want || (got !== 'rainbow' && got !== 'dragback' && out.side !== side)) {
+    if (got !== want || (got !== 'rainbow' && got !== 'dragback' && got !== 'nutmeg' && out.side !== side)) {
       wrong++;
       if (wrong < 8) console.log(`     ${want} side ${side}: read ${got} side ${out.side}, dirs ${reader.dirs.slice(0, reader.count)} trial ${trial}`);
     }

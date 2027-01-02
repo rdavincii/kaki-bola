@@ -11,7 +11,7 @@ import { PALETTE, type LightRig, addLights, clamp, damp, disposeObject, lerp, se
 import { LEVEL, Popups, Pulses, Shake, Sparks, setLevel } from './fx';
 import { buildJugglePark } from './park';
 import { type JuggleEvent, JuggleGame } from './rules/juggle';
-import { HudSync, attributeOf, banner, playerLook, reportResult } from './shared';
+import { HudSync, KICK_NOW, attributeOf, banner, playerLook, reportResult } from './shared';
 
 const TITLE = 'Timang';
 const SKY: SkyPreset = 'evening';
@@ -209,7 +209,7 @@ export function createJuggleScene(ctx: GameContext): GameScene<MinigameParams> {
     const g = L.game;
     switch (e.type) {
       case 'serve':
-        L.rig.playOnce('kick');
+        L.rig.playOnce('kick', undefined, KICK_NOW);
         ctx.audio.play('kick', { pitch: 0.95 });
         L.pop = 0.7;
         L.sparks.burst(e.x, e.y, BALL_Z, PALETTE.white, 6, 2.2, 0.05, 0.2, undefined, LEVEL.bright);
@@ -217,7 +217,7 @@ export function createJuggleScene(ctx: GameContext): GameScene<MinigameParams> {
         break;
 
       case 'touch': {
-        L.rig.playOnce('kick');
+        L.rig.playOnce('kick', undefined, KICK_NOW);
         L.pop = 1;
         L.hud.set('score', e.count);
         const labelY = e.y + 0.55;
@@ -263,7 +263,7 @@ export function createJuggleScene(ctx: GameContext): GameScene<MinigameParams> {
       }
 
       case 'whiff':
-        L.rig.playOnce('kick');
+        L.rig.playOnce('kick', undefined, KICK_NOW);
         ctx.audio.play('step', { pitch: 0.7 });
         L.popups.show(e.offside ? 'OUT OF REACH' : 'TOO SOON', g.playerX, 1.2, BALL_Z, PALETTE.concrete, 0.34, 0.6, 0.35);
         break;
@@ -309,12 +309,13 @@ export function createJuggleScene(ctx: GameContext): GameScene<MinigameParams> {
       setAnim(L, Math.abs(g.playerV) > 0.7 ? 'walk' : 'idle');
     } else if (g.phase === 'play') {
       const speed = Math.abs(g.playerV);
+      // Standing, every touch is a kick of its own, timed by the thumb: no juggling loop.
       if (L.anim === 'run') {
-        if (speed < 0.35) setAnim(L, 'juggle');
+        if (speed < 0.35) setAnim(L, 'idle');
       } else if (speed > 0.9) {
         setAnim(L, 'run');
       } else {
-        setAnim(L, 'juggle');
+        setAnim(L, 'idle');
       }
       // Ground ring: green when the player is under the ball.
       const off = Math.abs(g.landingX() - g.playerX);

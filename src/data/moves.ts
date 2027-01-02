@@ -22,6 +22,8 @@ export interface MoveDef {
   desc: string;
   /** Seconds before the user can do this same move again. Other moves stay ready. */
   cooldown: number;
+  /** Offered by the game at the right moment: the stick lights up and a plain tap does it. */
+  prompted?: boolean;
 }
 
 const taught = (id: SkillId, on: MoveDef['on'], how: string, cooldown: number): MoveDef => ({
@@ -63,6 +65,7 @@ export const MOVES: Record<MoveId, MoveDef> = {
     cooldown: 3,
   },
   stepover: taught('stepover', 'stick', 'Push up. Slide to a top corner to pick the side', 4),
+  nutmeg: { ...taught('nutmeg', 'stick', 'Tap when the stick says NUTMEG, or push up, then down', 5), prompted: true },
   roulette: taught('roulette', 'stick', 'Draw a circle', 5),
   rainbow: taught('rainbow', 'stick', 'Pull down, then flick up', 7),
   powershot: taught('powershot', 'shoot', 'Press SHOOT and swipe down', 8),
@@ -103,7 +106,7 @@ export function readPattern(p: PatternView, out: { side: MoveSide }): MoveId | n
   }
   if (isDown(first)) return isUp(last) ? 'rainbow' : 'dragback';
   if (isUp(first)) {
-    if (isDown(last)) return 'dragback';
+    if (isDown(last)) return 'nutmeg';
     out.side = SIDE[last];
     return 'stepover';
   }

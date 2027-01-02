@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { profileToLook, type AnimState, type OneShot } from '../../src/core/contracts';
 import { addLights, setupSky } from '../../src/core/gfx';
 import { createCharacterRig } from '../../src/art/character';
-import { ONE_SHOT_DURATION } from '../../src/art/poses';
+import { CLIP_DURATION as ONE_SHOT_DURATION } from '../../src/art/clips';
 import { Raster } from './raster';
 
 const out = process.argv[2] ?? '.';

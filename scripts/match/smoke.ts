@@ -93,6 +93,8 @@ function makeFake(): Fake {
           counts.oneShots++;
         },
         update() {},
+        setBall() {},
+        setPlanting() {},
         setRing() {
           counts.ringCalls++;
         },

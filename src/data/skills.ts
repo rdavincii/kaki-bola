@@ -36,6 +36,18 @@ export const SKILLS: Record<SkillId, SkillDef> = {
     teacherId: 'raju',
     challenge: { type: 'juggle', goal: 8 },
   },
+  nutmeg: {
+    id: 'nutmeg',
+    name: 'Nutmeg',
+    kind: 'dribble',
+    desc: 'Through their legs, round the other side.',
+    effect:
+      'Armed for 0.6 s: as soon as a defender close in front faces the carrier, the ball goes between their legs and the carrier runs round to collect it. The defender is left standing. Nothing happens, and nothing is spent, when nobody is there.',
+    cooldown: 6,
+    levelReq: 2,
+    teacherId: 'ijat',
+    challenge: { type: 'juggle', goal: 10 },
+  },
   roulette: {
     id: 'roulette',
     name: 'Roulette',

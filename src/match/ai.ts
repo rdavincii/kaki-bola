@@ -407,6 +407,8 @@ export const AI = {
 
   /* ---- movement ---- */
   ARRIVE_STOP: 0.25,
+  /** Once standing, a player who only has to be about there sets off again beyond this distance. */
+  ARRIVE_RESUME: 0.6,
   /** Stop sprinting below this stamina; start again above SPRINT_RESUME. */
   SPRINT_STOP: 0.12,
   SPRINT_RESUME: 0.4,
@@ -1572,7 +1574,9 @@ export function createAi(opts: AiOptions): AiBrain {
     const dx = x - me.x;
     const dz = z - me.z;
     const d = hyp(dx, dz);
-    if (d < AI.ARRIVE_STOP) {
+    // Standing and close enough: stay, instead of stopping and starting with every small change.
+    const standing = arrive > 0.1 && me.vx * me.vx + me.vz * me.vz < 0.2;
+    if (d < (standing ? AI.ARRIVE_RESUME : AI.ARRIVE_STOP)) {
       it.moveX = 0;
       it.moveZ = 0;
       it.sprint = false;

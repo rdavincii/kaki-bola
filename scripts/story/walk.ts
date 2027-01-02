@@ -692,8 +692,13 @@ async function routeB(): Promise<Game> {
   await act('raju', 'curve shot too early');
   g.picks = ['Learn the Power Shot'];
   await act('joe', 'power shot too early');
+  g.picks = ['Learn the Nutmeg'];
+  await act('ijat', 'nutmeg too early');
+  // Ijat only brings up the rainbow flick to someone who has learned the nutmeg.
+  g.state.unlockedSkills.push('nutmeg');
   g.picks = ['Learn the Rainbow Flick'];
   await act('ijat', 'rainbow too early');
+  g.state.unlockedSkills.pop();
   await act('yana', 'roulette too early');
   for (const id of SKILL_IDS) {
     assert.ok(g.tape.texts.some((t) => new RegExp(`[Ll]evel ${SKILLS[id].levelReq}\\b`).test(t)), `B: ${id} teacher names level ${SKILLS[id].levelReq}`);
@@ -909,6 +914,16 @@ async function routeB(): Promise<Game> {
     await g.act('zul');
   }
   check(g, 'B levelled');
+  g.picks = ['Learn the Nutmeg', LABELS.choice.notNow];
+  await act('ijat', 'nutmeg not now');
+  g.picks = ['Learn the Nutmeg'];
+  g.nextMinigame = [{ score: 7 }];
+  await act('ijat', 'nutmeg failed');
+  assert.ok(!g.state.unlockedSkills.includes('nutmeg'));
+  g.picks = ['Learn the Nutmeg'];
+  await act('ijat', 'nutmeg passed');
+  assert.ok(g.state.unlockedSkills.includes('nutmeg'));
+  assert.equal(g.marker('ijat'), 'skill', 'B: Ijat has a second skill to teach');
   g.picks = ['Learn the Rainbow Flick', LABELS.choice.notNow];
   await act('ijat', 'rainbow not now');
   g.picks = ['Learn the Rainbow Flick'];
@@ -964,7 +979,7 @@ async function routeB(): Promise<Game> {
   await act('raju', 'curve shot failed');
   g.picks = ['Learn the Curve Shot'];
   await act('raju', 'curve shot');
-  assert.deepEqual([...g.state.unlockedSkills].sort(), [...SKILL_IDS].sort(), 'B: all five skills learned');
+  assert.deepEqual([...g.state.unlockedSkills].sort(), [...SKILL_IDS].sort(), 'B: every skill learned');
   assert.equal(g.marker('raju'), 'talk', 'B: Raju has one more thing to say');
   await act('raju', 'raju on the curve shot');
   assert.ok(g.tape.texts.some((t) => t.startsWith('When you bend one in')));

@@ -348,7 +348,7 @@ export function createMenu(shell: Shell, onChanged: () => void): Menu {
       card.appendChild(el('p', 'kb-skill__desc', move.desc));
 
       const foot = el('div', 'kb-skill__foot');
-      if (id === null || (unlocked && move.on === 'shoot')) {
+      if (id === null || (unlocked && (move.on === 'shoot' || move.prompted))) {
         foot.hidden = true;
       } else if (unlocked && equipped) {
         const on = el('span', 'kb-skill__state');

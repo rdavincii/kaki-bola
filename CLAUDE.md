@@ -22,9 +22,18 @@ writing anything.
 - **Growth**: XP, levels, attribute points for pace, shooting, passing, dribbling, defending,
   stamina. A bonus for the attributes that match the position.
 - **Skill moves**: drawn as patterns on the SKILL MOVE stick, all known moves at once, and they
-  chain. Everyone starts with lane change, drag back and feint. Step-over, roulette, rainbow
+  chain. Everyone starts with lane change, drag back and feint. Step-over, nutmeg, roulette, rainbow
   flick, power shot and curve shot are each taught by a character in the town, gated by a level
   and a small challenge. Patterns and names: `src/data/moves.ts`.
+- **Nutmeg**: taught by Ijat. The stick lights up NUTMEG when a defender stands right, and a tap
+  does it; up, then down also works. It waits up to 0.6 s for the moment, and costs nothing when
+  nobody is there. The AI never uses it.
+- **Movement**: runs have weight (`TUNE.MOMENTUM` in `src/match/sim.ts`): speed builds over a few
+  steps, a run bends into a turn, turning right round takes a planted foot. The rig owns the feet
+  (`src/art/gait.ts`): it reads how far the character really moved, so feet stay where they land.
+  Passes, shots, calls and skills are layers over the run (`src/art/clips.ts`), never a standing
+  pose. `npx tsx scripts/match/slide.ts` measures how much planted feet slide: keep it under
+  0.4 m/s.
 - **Teammates**: four named recruits, each earned through a challenge. Two start.
 - **Matches**: 3v3, no goalkeeper, walls in play, no fouls, no offside. Sprint drains stamina.
   First to 5 goals or 4 minutes. Raised side camera. Controls follow the

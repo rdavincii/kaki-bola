@@ -495,6 +495,7 @@ export function createControls(ctx: GameContext): Controls {
         if (c.cooldown !== undefined) b.cooldown = clamp01(c.cooldown);
         if (c.stick !== undefined && b.id === 'skill') setStick(c.stick);
         if (c.note !== undefined) setNote(c.note);
+        if (c.lit !== undefined) b.el.classList.toggle('is-lit', c.lit);
       }
       if (visibilityChanged) applyVisibility();
     },

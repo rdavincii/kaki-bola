@@ -33,7 +33,7 @@ measure('rig.update, all states', 200000, () => {
   if (n++ % 240 === 0) rig.setState(states[(n / 240) % states.length | 0]);
   rig.update(1 / 60);
 });
-const shots: OneShot[] = ['kick', 'pass', 'tackle', 'stepover', 'roulette', 'rainbow', 'celebrate', 'wave', 'fall'];
+const shots: OneShot[] = ['kick', 'pass', 'tackle', 'stepover', 'roulette', 'rainbow', 'lanechange', 'dragback', 'feint', 'nutmeg', 'nutmegged', 'stumble', 'celebrate', 'wave', 'fall'];
 const done = (): void => {};
 measure('rig.update, one-shots', 200000, () => {
   if (n++ % 120 === 0) rig.playOnce(shots[(n / 120) % shots.length | 0], done);

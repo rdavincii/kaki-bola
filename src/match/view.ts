@@ -11,7 +11,7 @@
  */
 import * as THREE from 'three';
 import { BALL_RADIUS } from '../core/contracts';
-import type { AnimState, BallRig, CharacterLook, CharacterRig, GameContext, MatchSetup, VenueId } from '../core/contracts';
+import type { AnimState, BallRig, CharacterLook, CharacterRig, ClipOptions, GameContext, MatchSetup, VenueId } from '../core/contracts';
 import { PALETTE, addLights, angleDelta, clamp, damp, disposeObject, lerp, mat, setupSky } from '../core/gfx';
 import type { LightRig } from '../core/gfx';
 import { TUNE } from './sim';
@@ -34,15 +34,26 @@ export const VIEW = {
   NEAR_MARGIN: 0.5,
   FAR_MARGIN: 0.9,
   FAR_TOP: 1.6,
-  /** The camera pans along the court with the ball: smoothing rate (1/s) and velocity lead (s). */
-  FOLLOW_RATE: 3.4,
+  /**
+   * The camera pans along the court with the ball on a damped spring: stiffness, damping, the
+   * hardest it may speed up (m/s^2, so a shot does not yank the picture) and velocity lead (s).
+   */
+  FOLLOW_SPRING: 46,
+  FOLLOW_DAMP: 13.6,
+  FOLLOW_ACCEL: 25,
   FOLLOW_LEAD: 0.25,
   /** The near corner stays this far inside the frame at full pan. */
   CORNER_MARGIN: 0.5,
   /** Opening sweep from a low corner to the match camera, seconds. */
   INTRO_TIME: 2.6,
-  /** Rig turn smoothing, 1/s. */
-  TURN_RATE: 18,
+  /** Rig turn smoothing, 1/s. The simulation turns players smoothly already; this hides its steps. */
+  TURN_RATE: 32,
+  /** The ball leaves on the tick of the press: the boot meets it this much later. */
+  CONTACT_IN: 0.04,
+  /** Seconds the arm stays up for a call. */
+  CALL_TIME: 0.9,
+  /** On the run the dribbled ball is drawn this much further ahead, clear of the boots. */
+  BALL_AHEAD: 0.14,
   FOG_NEAR: 55,
   FOG_FAR: 210,
 } as const;
@@ -184,8 +195,16 @@ export function createMatchView(
     lastBallZ: world.ball.z + 0.5,
     clock: 0.5,
     camX: 0.5,
+    camV: 0.5,
     introT: -0.5,
+    ballAhead: 0.5,
+    ballAheadX: 0.5,
+    ballAheadZ: 0.5,
   };
+  f.camV = 0;
+  f.ballAhead = 0;
+  f.ballAheadX = 0;
+  f.ballAheadZ = 0;
   f.prevBallX = world.ball.x;
   f.prevBallY = world.ball.y;
   f.prevBallZ = world.ball.z;
@@ -195,6 +214,14 @@ export function createMatchView(
   f.camX = 0;
   f.introT = -1;
   let skipBlend = true;
+  /** Reused for every clip: playOnce reads it at once. */
+  const clip: { side: -1 | 0 | 1; contactIn: number | undefined; duration: number | undefined } = { side: 0, contactIn: undefined, duration: undefined };
+  function opts(side: number, contactIn?: number, duration?: number): ClipOptions {
+    clip.side = side > 0 ? 1 : side < 0 ? -1 : 0;
+    clip.contactIn = contactIn;
+    clip.duration = duration;
+    return clip;
+  }
   let shownControlled = -1;
   /** Team celebrating right now (goal or full time), or -1. */
   let cheering = -1;
@@ -244,7 +271,13 @@ export function createMatchView(
     // Pan in proportion to where the ball is along the court: it can never leave the frame,
     // and the camera moves as little as it can.
     const want = clamp(((ball.x + ball.vx * VIEW.FOLLOW_LEAD) / hl) * limit, -limit, limit);
-    f.camX = lerp(f.camX, want, damp(VIEW.FOLLOW_RATE, dt));
+    if (skipBlend) {
+      f.camX = clamp(f.camX, -limit, limit);
+      f.camV = 0;
+    }
+    const step = Math.min(dt, 0.05);
+    f.camV += clamp(VIEW.FOLLOW_SPRING * (want - f.camX) - VIEW.FOLLOW_DAMP * f.camV, -VIEW.FOLLOW_ACCEL, VIEW.FOLLOW_ACCEL) * step;
+    f.camX += f.camV * step;
 
     if (f.introT < 0) {
       // Not started yet: hold the opening frame.
@@ -305,10 +338,11 @@ export function createMatchView(
           cheering = -1;
           break;
         case 'pass':
-          rig?.playOnce('pass');
+          rig?.playOnce('pass', undefined, opts(0, VIEW.CONTACT_IN));
           break;
         case 'shot':
-          rig?.playOnce('kick');
+          // The power shot has been winding up since the skill began.
+          if (e.skill !== 'powershot') rig?.playOnce('kick', undefined, opts(0, VIEW.CONTACT_IN));
           break;
         case 'tackle':
           rig?.playOnce('tackle');
@@ -319,13 +353,25 @@ export function createMatchView(
           break;
         case 'stun':
           if (e.value >= 1) rig?.playOnce('fall');
+          else {
+            // Sent the wrong way: the weight goes to the side away from where the trick went.
+            const by = e.other >= 0 ? players[e.other] : null;
+            const me = players[e.player];
+            const side = by ? (by.x - me.x) * Math.cos(me.facing) - (by.z - me.z) * Math.sin(me.facing) : 1;
+            rig?.playOnce('stumble', undefined, opts(side > 0 ? -1 : 1));
+          }
           break;
         case 'skill':
-          if (e.skill === 'feint') rig?.playOnce('stepover');
-          else if (e.skill !== null && e.skill !== 'powershot' && e.skill !== 'curveshot') rig?.playOnce(e.skill);
+          if (e.skill === 'powershot') rig?.playOnce('kick', undefined, opts(0, TUNE.POWERSHOT_WINDUP));
+          else if (e.skill !== null && e.skill !== 'curveshot') rig?.playOnce(e.skill, undefined, opts(players[e.player].skillSide));
+          break;
+        case 'nutmeg':
+          rig?.playOnce('nutmeg', undefined, opts(players[e.player].skillSide, VIEW.CONTACT_IN));
+          if (e.other >= 0) rigs[e.other].playOnce('nutmegged');
           break;
         case 'call':
-          rig?.playOnce('wave');
+          // The arm on the camera's side, or the head would hide it.
+          rig?.playOnce('wave', undefined, opts(Math.sin(players[e.player].facing) < 0 ? 1 : -1, undefined, VIEW.CALL_TIME));
           break;
         case 'goal':
           cheering = e.team;
@@ -362,21 +408,33 @@ export function createMatchView(
         else yaw[i] += angleDelta(yaw[i], face) * turn;
         rig.root.rotation.y = yaw[i];
 
-        let state: AnimState;
-        if (partying && speed < 1.2) state = p.team === cheering ? 'cheer' : 'sad';
-        else if (speed < 0.45) state = 'idle';
-        else if (p.sprinting) state = 'sprint';
-        else if (speed > p.maxSpeed * 0.5) state = 'run';
-        else state = 'walk';
-        setLoop(i, state);
-        rig.update(dt);
+        // The rig finds its own gait from how far it has moved.
+        setLoop(i, partying && speed < 1.2 ? (p.team === cheering ? 'cheer' : 'sad') : 'idle');
       }
 
       // Ball.
       const ball = world.ball;
-      const bx = skipBlend ? ball.x : lerp(f.prevBallX, ball.x, alpha);
+      const owner = ball.owner >= 0 ? players[ball.owner] : null;
       const by = skipBlend ? ball.y : lerp(f.prevBallY, ball.y, alpha);
-      const bz = skipBlend ? ball.z : lerp(f.prevBallZ, ball.z, alpha);
+      let bx = skipBlend ? ball.x : lerp(f.prevBallX, ball.x, alpha);
+      let bz = skipBlend ? ball.z : lerp(f.prevBallZ, ball.z, alpha);
+      let ahead = 0;
+      if (owner && owner.activeSkill === null) {
+        ahead = VIEW.BALL_AHEAD * Math.min(1, Math.sqrt(owner.vx * owner.vx + owner.vz * owner.vz) / 4);
+        f.ballAheadX = Math.sin(owner.facing);
+        f.ballAheadZ = Math.cos(owner.facing);
+      }
+      f.ballAhead = skipBlend ? ahead : lerp(f.ballAhead, ahead, damp(14, dt));
+      bx = clamp(bx + f.ballAheadX * f.ballAhead, -Math.max(hl - BALL_RADIUS, Math.abs(bx)), Math.max(hl - BALL_RADIUS, Math.abs(bx)));
+      bz = clamp(bz + f.ballAheadZ * f.ballAhead, -Math.max(hw - BALL_RADIUS, Math.abs(bz)), Math.max(hw - BALL_RADIUS, Math.abs(bz)));
+
+      for (let i = 0; i < n; i++) {
+        const p = players[i];
+        const mine = owner === p;
+        rigs[i].setBall(bx, by, bz, mine ? 1 : 0, mine ? p.dribblePhase : -1);
+        rigs[i].setPlanting(p.planting);
+        rigs[i].update(dt);
+      }
       ballRig.root.position.set(bx, by, bz);
       const rdx = bx - f.lastBallX;
       const rdz = bz - f.lastBallZ;

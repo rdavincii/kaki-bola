@@ -1,5 +1,5 @@
 /**
- * The five skill teachers (src/data/skills.ts says who teaches what, at which level,
+ * The skill teachers (src/data/skills.ts says who teaches what, at which level,
  * and which challenge they set).
  *
  * short    the player's level is too low: say the level they need ({req}, {level})
@@ -91,6 +91,27 @@ export const SKILL_TEXT: Record<SkillId, SkillText> = {
   },
 
   /* Ijat: twelve, freestyler, films everything. */
+  nutmeg: {
+    title: "Ijat's video: through the legs",
+    short: [
+      ['ijat', "The nutmeg is level {req} stuff. You're level {level}, I checked."],
+      ['ijat', "Play a bit more, I'll be here. I'm always here, ask my mother."],
+    ],
+    offer: [
+      ['ijat', 'Nutmeg. Ball through their legs, you go round, everybody screams.'],
+      ['ijat', 'Show me {goal} juggles so I know your feet listen to you. Then I teach.'],
+    ],
+    again: [['ijat', '{goal} juggles, then the nutmeg. Recording in three, two...']],
+    go: 'Film this',
+    later: [['ijat', "Okay. I'll practise my commentary."]],
+    pass: [
+      ['ijat', 'Okay, secret: wait until they come to you. Legs open, small poke, then RUN.'],
+      ['ijat', "Nutmeg unlocked! Don't do it to the uncles at the mamak, I'm banned till Thursday."],
+    ],
+    fail: [['ijat', '{score}. The ball is round, not angry. {goal} and we film.']],
+    learned: [['ijat', "Somebody's cousin saw your nutmeg, that's basically fame. Wanna film another?"]],
+  },
+
   rainbow: {
     title: "Ijat's video: keep it up",
     short: [

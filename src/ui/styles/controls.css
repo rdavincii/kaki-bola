@@ -222,6 +222,18 @@
 .kb-pbtn--skill.is-down:not(.is-plain) {
   transform: none;
 }
+/* Held, or lit: now is the moment for what the label says. */
+.kb-pbtn--skill.is-lit {
+  border-color: var(--kunyit);
+}
+.kb-pbtn--skill.is-lit:not(.is-plain) .kb-pbtn__label {
+  width: 86%;
+  height: 86%;
+}
+.kb-pbtn--skill.is-lit:not(.is-down) .kb-arrow {
+  display: none;
+}
+.kb-pbtn--skill.is-lit .kb-pbtn__label,
 .kb-pbtn--skill.is-down:not(.is-plain) .kb-pbtn__label {
   color: var(--ink);
   background: var(--kunyit);

@@ -15,6 +15,7 @@
  *                             swipe sideways = curve shot, swipe down = power shot (once learned)
  *                     Skill   draw a pattern and let go (src/data/moves.ts); a plain tap = the
  *                             favourite move. Every known move is there, each with its own cooldown
+ *                             When the stick lights up NUTMEG, a tap (or up, then down) is that
  *   Without the ball  Shoot   tackle
  *                     Pass    call for the ball ('player' mode) or switch player ('team' mode)
  *                     Skill   held = pressure: run at the ball without steering
@@ -46,6 +47,8 @@ export const CONTROLS = {
   CHIP_RANGE: 8.5,
   /** Pressure runs at the spot this far on the goal side of a ball an opponent has. */
   PRESS_GOAL_SIDE: 0.35,
+  /** The NUTMEG offer stays up this long after the moment has gone, so it does not flicker. */
+  LIT_TIME: 0.25,
   /** How long the name of a move stays above the buttons. */
   NOTE_TIME: 1.3,
   /** 'team' mode: switch to a teammate only when they are this much nearer the ball, for this long. */
@@ -56,6 +59,8 @@ export const CONTROLS = {
   /** Steps of the charge bar (fewer UI updates). */
   CHARGE_STEPS: 24,
 } as const;
+
+const NUTMEG = MOVE_IDS.indexOf('nutmeg');
 
 export interface MatchControls {
   /** Index into world.players of the player the user drives right now. */
@@ -101,6 +106,9 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
   let drawn = -1;
   let noteFor = 0;
   let noteShown = false;
+  /** The stick offers the nutmeg, and keeps offering it this much longer. */
+  let lit = false;
+  let litFor = 0;
   let bufferTime: number = CONTROLS.BUFFER_TIME;
   const read: { side: MoveSide } = { side: 0 };
 
@@ -186,10 +194,20 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
     return true;
   }
 
-  /** A tap on the skill stick: the favourite stick move, or a hop away from the nearest opponent. */
+  /** The move of a pattern. Up, then down is a drag back for someone who has not learned the nutmeg. */
+  function patternMove(me: SimPlayer): MoveId | null {
+    const id = readPattern(input.skillPattern, read);
+    return id === 'nutmeg' && !knows(me, id) ? 'dragback' : id;
+  }
+
+  /** A tap on the skill stick: the move it is lit for, the favourite stick move, or a hop away from the nearest opponent. */
   function tapMove(me: SimPlayer): void {
+    if (lit) {
+      doMove(me, 'nutmeg', 0);
+      return;
+    }
     for (const id of me.skills) {
-      if (MOVES[id].on === 'stick' && me.moveCooldown[MOVE_IDS.indexOf(id)] <= 0) {
+      if (MOVES[id].on === 'stick' && !MOVES[id].prompted && me.moveCooldown[MOVE_IDS.indexOf(id)] <= 0) {
         doMove(me, id, 0);
         return;
       }
@@ -397,7 +415,7 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
   function pushButtons(force: boolean): void {
     const me = players[controlled];
     const hasBall = me.hasBall;
-    const key = (controlled * 2 + (hasBall ? 1 : 0)) * 2 + (me.winded ? 1 : 0);
+    const key = ((controlled * 2 + (hasBall ? 1 : 0)) * 2 + (me.winded ? 1 : 0)) * 2 + (lit ? 1 : 0);
     if (!force && key === buttonKey) return;
     buttonKey = key;
     const cfg: ButtonConfig = {
@@ -407,7 +425,7 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
         enabled: hasBall || mine.length > 1,
       },
       shoot: { label: hasBall ? 'Shoot' : 'Tackle', visible: true, enabled: true },
-      skill: { label: hasBall ? 'Skill move' : 'Pressure', visible: true, enabled: true, stick: hasBall },
+      skill: { label: lit ? 'Nutmeg' : hasBall ? 'Skill move' : 'Pressure', visible: true, enabled: true, stick: hasBall, lit },
       sprint: { label: 'Sprint', visible: true, enabled: !me.winded },
     };
     ctx.ui.configureButtons(cfg);
@@ -434,6 +452,8 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
         charge = 0;
         passArmed = false;
         drawing = false;
+        lit = false;
+        litFor = 0;
         passTarget = -1;
         clearNote();
         reportCharge();
@@ -453,8 +473,17 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
 
       if (intent.action !== null) {
         actionAge += dt;
-        if (actionAge > bufferTime) intent.action = null;
+        if (actionAge > bufferTime) {
+          // A nutmeg that found nobody in the way costs nothing; say why nothing happened.
+          if (intent.action === skillAction && skillAction.id === 'nutmeg' && me.hasBall) note('Nobody to nutmeg', false);
+          intent.action = null;
+        }
       }
+
+      if (me.hasBall && knows(me, 'nutmeg') && me.activeSkill === null && me.moveCooldown[NUTMEG] <= 0 && sim.nutmegTarget(controlled, sx, sz, false) >= 0) {
+        litFor = CONTROLS.LIT_TIME;
+      } else if (litFor > 0) litFor = me.hasBall ? litFor - dt : 0;
+      lit = litFor > 0;
 
       passTarget = me.hasBall ? choosePassTarget(me, sx, sz) : -1;
 
@@ -519,13 +548,13 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
           drawing = false;
         } else if (!skill.pressed && (skill.released || !skill.down)) {
           drawing = false;
-          const id = readPattern(pattern, read);
+          const id = patternMove(me);
           if (id === null) tapMove(me);
           else doMove(me, id, read.side);
         } else if (pattern.count !== drawn) {
           // Name the move while it is being drawn.
           drawn = pattern.count;
-          const id = readPattern(pattern, read);
+          const id = patternMove(me);
           if (id !== null) announce(me, id);
         }
       } else if (skill.down && !me.hasBall) {
@@ -553,7 +582,7 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
       ctx.ui.configureButtons({
         pass: { label: 'Pass', visible: true, enabled: true, cooldown: 0 },
         shoot: { label: 'Shoot', visible: true, enabled: true, cooldown: 0 },
-        skill: { label: 'Skill move', visible: true, enabled: true, cooldown: 0, stick: true, note: null },
+        skill: { label: 'Skill move', visible: true, enabled: true, cooldown: 0, stick: true, note: null, lit: false },
         sprint: { label: 'Sprint', visible: true, enabled: true, cooldown: 0 },
       });
       chargeHud.charge = 0;

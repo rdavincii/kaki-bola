@@ -549,7 +549,7 @@ async function run(): Promise<void> {
   ui.update(1 / 60);
   check('retraining goes through progression', state.profile!.position === 'playmaker');
   click(button('Skills'));
-  check('skills tab shows all eight moves', byClass('kb-skill').length === 8 && byClass('kb-skill').filter((s) => s.classList.contains('is-locked')).length === 3);
+  check('skills tab shows all nine moves', byClass('kb-skill').length === 9 && byClass('kb-skill').filter((s) => s.classList.contains('is-locked')).length === 4);
   check('a locked skill names its teacher and level', byClass('kb-skill__lock')[0].textContent.includes('Abang Joe') || byClass('kb-skill__lock')[0].textContent.includes('Ijat'), byClass('kb-skill__lock')[0].textContent);
   click(button('Put on tap'));
   ui.update(1 / 60);

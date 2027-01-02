@@ -42,6 +42,9 @@ const FLOW = {
   MATE_AI_MAX: 0.7,
   /** Kits closer than this (RGB distance) clash: the away side changes. */
   KIT_CLASH: 110,
+  /** How long NUTMEG! stays up, and how soon after it a goal still counts as its reward. */
+  NUTMEG_BANNER: 0.9,
+  NUTMEG_GOAL: 4,
 } as const;
 
 /** One after the other at the start of a new player's first matches. */
@@ -97,7 +100,9 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
    * Running clocks. They live in an object, not in closure variables: V8 allocates a new
    * heap number on every write to a captured `let` that holds a float.
    */
-  const t = { stage: 0.5, wait: 0.5, acc: 0.5, clock: 0.5, lastBounce: -0.5, hint: 0.5 };
+  const t = { stage: 0.5, wait: 0.5, acc: 0.5, clock: 0.5, lastBounce: -0.5, hint: 0.5, nutmeg: -99.5 };
+  /** Who did the last nutmeg (t.nutmeg), or -1. */
+  let nutmegBy = -1;
 
   /* What the HUD currently shows, so it is only told about changes. */
   let shownSeconds = -1;
@@ -236,10 +241,11 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
     const scorer = e.player >= 0 ? w.players[e.player].name : 'Own goal';
     const assist = e.other >= 0 ? ` · assist ${w.players[e.other].name}` : '';
     const line = `${w.score[0]} - ${w.score[1]}`;
+    const megged = e.team === 0 && e.player === nutmegBy && t.clock - t.nutmeg < FLOW.NUTMEG_GOAL ? ' · after a nutmeg' : '';
     if (e.team === 0) {
       sfx('goal');
       sfx('crowd_cheer');
-      banner('GOAL!', `${scorer}${assist}  ·  ${line}`, 2.0);
+      banner('GOAL!', `${scorer}${assist}${megged}  ·  ${line}`, 2.0);
     } else {
       sfx('concede');
       banner(`${setup.away.name} score`, `${scorer}  ·  ${line}`, 2.0);
@@ -289,6 +295,15 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
         break;
       case 'skill':
         sfx('skill');
+        break;
+      case 'nutmeg':
+        sfx('skill');
+        sfx('crowd_cheer', 0.6, 1.1);
+        banner('NUTMEG!', `${sim.world.players[e.player].name}, through the legs`, FLOW.NUTMEG_BANNER);
+        if (e.team === 0) {
+          t.nutmeg = t.clock;
+          nutmegBy = e.player;
+        }
         break;
       case 'stun':
         if (e.value >= 1) sfx('tackle', 0.9, 0.7);
@@ -368,6 +383,8 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
       finished = false;
       t.clock = 0;
       t.lastBounce = -1;
+      t.nutmeg = -99;
+      nutmegBy = -1;
       t.hint = 0;
       lesson = ctx.state.stats.matches < FLOW.TEACH_MATCHES ? 0 : -1;
       shownSeconds = -1;

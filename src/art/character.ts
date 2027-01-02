@@ -12,7 +12,7 @@
  *  └─ ring
  */
 import * as THREE from 'three';
-import type { AnimState, CharacterLook, CharacterRig, OneShot, Quality } from '../core/contracts';
+import type { AnimState, CharacterLook, CharacterRig, ClipOptions, OneShot, Quality } from '../core/contracts';
 import {
   acquireCharacterGeometry,
   lookKey,
@@ -22,18 +22,22 @@ import {
 } from './characterGeometry';
 import { TUNING } from './cel';
 import { BLOB_MAT, BLOB_MAT_SOFT, CHAR_MAT, CHAR_OUTLINE_MAT, blobGeometry, ringGeometry, ringMaterial } from './materials';
+import { CLIP_CONTACT, CLIP_DURATION, layClip, makeClipFrame, mirrorUpper, startClip, type FootPlan, type LayerClip } from './clips';
+import { Stride, solveLegs, type Foot } from './gait';
 import {
-  ONE_SHOT_BLEND_IN,
-  ONE_SHOT_DURATION,
+  LEG_FOOT,
+  LEG_SHIN,
+  LEG_THIGH,
   POSE_HIPS_RX,
-  POSE_HIPS_RY,
   POSE_PX,
   POSE_PY,
   POSE_PZ,
   POSE_SIZE,
-  cadenceOf,
+  POSE_SPIN,
+  isWholeBody,
   poseOneShot,
   poseState,
+  type Motion,
 } from './poses';
 import { BONE_COUNT, BONE_MIRROR, BONE_PARENT, BUILD_DIMS, B_HEAD, B_HIPS, restPositions, type BuildDims } from './skeleton';
 
@@ -47,14 +51,34 @@ export interface QualitySource {
   readonly quality: Quality;
 }
 
-const isGait = (s: AnimState): boolean => s === 'walk' || s === 'run' || s === 'sprint';
+/** States that stand or move on their feet: the legs follow the ground. */
+const onFeet = (s: AnimState): boolean => s !== 'cheer' && s !== 'sit' && s !== 'juggle';
+const isGait = (s: AnimState): boolean => s === 'idle' || s === 'walk' || s === 'run' || s === 'sprint';
+
+/** First and one past the last leg channel. */
+const LEGS_FROM = LEG_THIGH[0];
+const LEGS_TO = LEG_FOOT[1] + 3;
+
+/** How the body leans: radians per m/s and per m/s^2, and how fast it gets there. */
+const LEAN = {
+  SPEED: 0.03,
+  FORWARD: 0.01,
+  SIDE: 0.011,
+  MIN: -0.22,
+  MAX: 0.3,
+  SIDE_MAX: 0.32,
+  RATE: 14,
+  RATE_PLANT: 28,
+  HIP_TURN: 0.6,
+} as const;
+/** Standing on the ball this long, the sole goes on top of it. */
+const REST_AFTER = 0.35;
+
+const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
 
 /** Seconds to blend from one looping state to the next. */
 function stateBlend(from: AnimState, to: AnimState): number {
-  if (isGait(from) && isGait(to)) return 0.2;
-  if (to === 'sit' || from === 'sit') return 0.32;
-  if (isGait(to)) return 0.14;
-  return 0.22;
+  return to === 'sit' || from === 'sit' ? 0.32 : 0.22;
 }
 
 class Rig implements CharacterRig {
@@ -71,7 +95,7 @@ class Rig implements CharacterRig {
   private readonly shadow: THREE.Mesh;
   private readonly ring: THREE.Mesh;
 
-  private readonly rest = new Float32Array(BONE_COUNT * 3);
+  private readonly restPos = new Float32Array(BONE_COUNT * 3);
   /** Pose of the current state or one-shot. */
   private readonly live = new Float32Array(POSE_SIZE);
   /** Pose frozen at the last switch; the blend starts here. */
@@ -85,7 +109,26 @@ class Rig implements CharacterRig {
 
   private state: AnimState = 'idle';
   private stateTime = 0;
-  private phase = 0;
+  private readonly stride = new Stride();
+  private readonly motion: Motion = {
+    speed: 0, forward: 0, across: 0, cycle: 0, share: 0.6, pitch: 0, roll: 0, hipTurn: 0, ball: 0, ballYaw: 0,
+  };
+  private pitchV = 0;
+  private rollV = 0;
+  private readonly clip = makeClipFrame();
+  private clipContact = 0;
+  /** Foot that does the work of the clip, and -1 when the clip is mirrored for it. */
+  private clipFoot = 1;
+  private clipMirror = 1;
+  private ballX = 0;
+  private ballZ = 0;
+  private ballWeight = 0;
+  private ballTouch = -1;
+  /** Sole on the ball while standing with it, 0..1. */
+  private rest = 0;
+  private restTime = 0;
+  /** The blend covers the legs too (to or from a pose that is not on its feet). */
+  private blendLegs = false;
   private readonly seed = Math.random() * 40;
 
   private oneShot: OneShot | null = null;
@@ -158,7 +201,7 @@ class Rig implements CharacterRig {
     this.root.add(this.ring);
 
     this.applyProportions();
-    poseState(this.state, this.live, this.seed, this.phase);
+    poseState(this.state, this.live, this.seed, this.motion);
     this.out.set(this.live);
     this.from.set(this.live);
     this.applyPose();
@@ -172,68 +215,222 @@ class Rig implements CharacterRig {
     if (state === this.state) return;
     const prev = this.state;
     this.state = state;
+    if (isGait(prev) && isGait(state)) return;
     this.stateTime = 0;
-    if (isGait(state) && !isGait(prev)) this.phase = 0.5;
-    if (this.oneShot === null) this.startBlend(stateBlend(prev, state));
+    const legs = onFeet(prev) !== onFeet(state);
+    if (legs) this.stride.reset();
+    if (this.oneShot === null || !isWholeBody(this.oneShot)) this.startBlend(stateBlend(prev, state), legs);
   }
 
-  playOnce(anim: OneShot, onDone?: () => void): void {
+  setBall(x: number, _y: number, z: number, weight: number, touch: number): void {
+    this.ballX = x;
+    this.ballZ = z;
+    this.ballWeight = weight;
+    this.ballTouch = weight > 0.5 ? touch : -1;
+  }
+
+  setPlanting(on: boolean): void {
+    this.stride.planting = on;
+  }
+
+  playOnce(anim: OneShot, onDone?: () => void, opts?: ClipOptions): void {
     if (this.disposed) return;
     // A one-shot that is cut short still reports done, exactly once.
     for (let guard = 0; guard < 4 && this.oneShot !== null; guard++) {
       const cut = this.onDone;
+      const was = this.oneShot;
       this.oneShot = null;
       this.onDone = null;
+      if (isWholeBody(was)) this.stride.reset();
       if (cut) cut();
     }
     this.oneShot = anim;
     this.oneShotTime = 0;
-    this.oneShotDuration = ONE_SHOT_DURATION[anim];
+    this.clipContact = opts?.contactIn ?? CLIP_CONTACT[anim] ?? 0;
+    const length = CLIP_DURATION[anim] + (anim === 'kick' || anim === 'pass' ? this.clipContact : 0);
+    this.oneShotDuration = opts?.duration ?? length;
     this.onDone = onDone ?? null;
-    this.startBlend(ONE_SHOT_BLEND_IN[anim]);
+    if (isWholeBody(anim)) {
+      this.startBlend(0.07, true);
+      return;
+    }
+    // Skills pick the foot by the side they leave to, kicks by the foot that is free.
+    const side = opts?.side ?? 0;
+    const left = side !== 0 ? side > 0 : anim === 'kick' || anim === 'pass' || anim === 'nutmeg' ? this.stride.freeFoot() === 0 : false;
+    this.clipFoot = left ? 0 : 1;
+    this.clipMirror = left ? -1 : 1;
+    this.startBlend(0.06, false);
+    if (onFeet(this.state)) startClip(anim, this.stride, this.clipFoot, this.clipMirror, this.root.rotation.y);
   }
 
   update(dt: number): void {
     if (this.disposed) return;
     this.stateTime += dt;
-    const cadence = cadenceOf(this.state);
-    if (cadence > 0) {
-      this.phase += dt * cadence * TAU;
-      if (this.phase > TAU) this.phase -= TAU;
-    }
 
     if (this.oneShot !== null) {
       this.oneShotTime += dt;
       if (this.oneShotTime >= this.oneShotDuration) {
         const done = this.onDone;
+        const whole = isWholeBody(this.oneShot);
         this.oneShot = null;
         this.onDone = null;
-        this.startBlend(0.18);
+        // A layer has faded out by itself; the whole body has to find its feet again.
+        if (whole) {
+          this.stride.reset();
+          this.startBlend(0.2, true);
+        }
         if (done) done();
       }
     }
 
     const live = this.live;
-    if (this.oneShot !== null) {
-      poseOneShot(this.oneShot, live, this.oneShotTime / this.oneShotDuration, this.oneShotTime);
+    const out = this.out;
+    const shot = this.oneShot;
+    const feet = this.stride.feet;
+    feet[0].ow = feet[1].ow = 0;
+    let legs = onFeet(this.state);
+
+    if (shot !== null && isWholeBody(shot)) {
+      poseOneShot(shot, live, this.oneShotTime / this.oneShotDuration, this.oneShotTime);
+      legs = false;
     } else {
       // The juggle loop runs from the moment the state was set, so its owner can time the ball.
       const t = this.state === 'juggle' ? this.stateTime : this.stateTime + this.seed;
-      poseState(this.state, live, t, this.phase);
+      const yaw = this.root.rotation.y;
+      this.readMotion(dt, yaw);
+      poseState(this.state, live, t, this.motion);
+      if (shot !== null) this.layShot(shot as LayerClip, yaw);
+      if (legs) this.restFoot(dt, shot === null, yaw);
+      const scale = this.look.scale;
+      const p = this.root.position;
+      this.stride.update(dt, p.x / scale, p.z / scale, yaw + live[POSE_SPIN], this.motion.hipTurn);
     }
 
-    const out = this.out;
+    // Blend from the pose at the last switch. On its feet the legs need none: they are solved.
+    let w = 1;
     if (this.blendT < 1) {
       this.blendT += dt / this.blendDuration;
-      let w = this.blendT >= 1 ? 1 : this.blendT;
+      w = this.blendT >= 1 ? 1 : this.blendT;
       w = w * w * (3 - 2 * w);
+    }
+    if (w < 1) {
       const from = this.from;
       for (let i = 0; i < POSE_SIZE; i++) out[i] = from[i] + (live[i] - from[i]) * w;
+      out[POSE_SPIN] = live[POSE_SPIN];
     } else {
       out.set(live);
     }
+    if (legs) {
+      solveLegs(out, feet, this.dims.hipX, POSE_PX, LEG_THIGH, LEG_SHIN, LEG_FOOT);
+      if (w < 1 && this.blendLegs) {
+        const from = this.from;
+        for (let i = LEGS_FROM; i < LEGS_TO; i++) out[i] = from[i] + (out[i] - from[i]) * w;
+      }
+    }
 
     this.applyPose();
+  }
+
+  /** Speed, lean and the place of the ball, for the pose of this frame. */
+  private readMotion(dt: number, yaw: number): void {
+    const m = this.motion;
+    const g = this.stride;
+    m.speed = g.speed;
+    m.forward = g.forward;
+    m.across = g.across;
+    m.cycle = g.armPhase;
+    m.share = g.share;
+
+    const rate = g.planting ? LEAN.RATE_PLANT : LEAN.RATE;
+    const step = Math.min(dt, 0.04);
+    const pitch = clamp(LEAN.SPEED * g.forward + LEAN.FORWARD * g.accForward, LEAN.MIN, LEAN.MAX);
+    const roll = clamp(-LEAN.SIDE * g.accAcross, -LEAN.SIDE_MAX, LEAN.SIDE_MAX);
+    this.pitchV += ((pitch - m.pitch) * rate * rate - 2 * rate * this.pitchV) * step;
+    this.rollV += ((roll - m.roll) * rate * rate - 2 * rate * this.rollV) * step;
+    m.pitch += this.pitchV * step;
+    m.roll += this.rollV * step;
+
+    // Running across the facing: the hips turn toward the way it goes.
+    let way = g.speed > 0.3 ? Math.atan2(g.across, g.forward) : 0;
+    if (way > 1.9) way -= Math.PI;
+    else if (way < -1.9) way += Math.PI;
+    const turn = clamp(way, -LEAN.HIP_TURN, LEAN.HIP_TURN) * Math.min(1, g.speed / 1.5);
+    m.hipTurn += (turn - m.hipTurn) * (1 - Math.exp(-12 * dt));
+
+    m.ball += (this.ballWeight - m.ball) * (1 - Math.exp(-12 * dt));
+    g.ball = m.ball;
+    g.touch = this.ballTouch;
+    g.hipX = this.dims.hipX;
+    this.lookAtBall(yaw);
+  }
+
+  /** The ball in body space, into the clip frame. */
+  private lookAtBall(yaw: number): void {
+    const s = 1 / this.look.scale;
+    const dx = (this.ballX - this.root.position.x) * s;
+    const dz = (this.ballZ - this.root.position.z) * s;
+    const sin = Math.sin(yaw), cos = Math.cos(yaw);
+    const c = this.clip;
+    if (this.ballWeight > 0.5) {
+      c.ballX = clamp(dx * cos - dz * sin, -0.55, 0.55);
+      c.ballZ = clamp(dx * sin + dz * cos, -0.55, 0.62);
+      this.motion.ballYaw = Math.atan2(c.ballX, Math.max(0.2, c.ballZ));
+    } else {
+      c.ballX = 0;
+      c.ballZ = 0.46;
+    }
+  }
+
+  /** Lay the running one-shot over the live pose and hand its feet to the stride. */
+  private layShot(anim: LayerClip, yaw: number): void {
+    const live = this.live;
+    const c = this.clip;
+    const t = this.oneShotTime;
+    const mirror = this.clipMirror;
+    c.act.w = c.other.w = 0;
+    if (anim === 'roulette') {
+      // The body turns over a ball that does not: look for it from the heading of this moment.
+      const u = clamp(t / this.oneShotDuration, 0, 1);
+      this.lookAtBall(yaw + Math.PI * 2 * u * u * (3 - 2 * u) * mirror);
+    }
+    if (mirror < 0) {
+      c.ballX = -c.ballX;
+      mirrorUpper(live);
+    }
+    layClip(anim, live, c, t, this.clipContact, this.oneShotDuration);
+    if (mirror < 0) mirrorUpper(live);
+    const feet = this.stride.feet;
+    this.plan(feet[this.clipFoot], c.act, mirror);
+    this.plan(feet[1 - this.clipFoot], c.other, mirror);
+  }
+
+  private plan(f: Foot, p: FootPlan, mirror: number): void {
+    f.ow = p.w;
+    f.ox = p.x * mirror;
+    f.oy = p.y;
+    f.oz = p.z;
+    f.opitch = p.pitch;
+  }
+
+  /** Standing still with the ball: put the right sole on it. */
+  private restFoot(dt: number, free: boolean, _yaw: number): void {
+    const g = this.stride;
+    const c = this.clip;
+    const still = free && this.ballWeight > 0.5 && g.speed < 0.15 && c.ballZ > 0.25 && Math.abs(c.ballX) < 0.3;
+    this.restTime = still ? this.restTime + dt : 0;
+    const want = this.restTime > REST_AFTER ? 1 : 0;
+    const rate = want ? 5 : 9;
+    this.rest = clamp(this.rest + (want ? dt : -dt) * rate, 0, 1);
+    if (this.rest <= 0) return;
+    const f = g.feet[1];
+    if (f.ow > 0) return;
+    const w = this.rest * this.rest * (3 - 2 * this.rest);
+    f.ow = w;
+    f.ox = c.ballX - 0.02;
+    f.oy = 0.43;
+    f.oz = Math.min(0.5, c.ballZ) - 0.05;
+    f.opitch = 0.12;
+    this.live[POSE_PY] -= 0.02 * w;
   }
 
   setRing(color: number | null): void {
@@ -274,18 +471,17 @@ class Rig implements CharacterRig {
   }
 
   /** Freeze the pose on screen and blend from it to whatever is live now. */
-  private startBlend(seconds: number): void {
-    const from = this.from;
-    from.set(this.out);
-    // A finished spin is the same pose as no spin: never unwind it.
-    from[POSE_HIPS_RY] -= TAU * Math.round(from[POSE_HIPS_RY] / TAU);
+  private startBlend(seconds: number, legs: boolean): void {
+    // A blend of the legs that is still going on is not cut off by one of the upper body.
+    this.blendLegs = legs || (this.blendLegs && this.blendT < 1);
+    this.from.set(this.out);
     this.blendT = 0;
     this.blendDuration = seconds > 0.001 ? seconds : 0.001;
   }
 
   /** Joint positions, bind matrices and scale for the current build. */
   private applyProportions(): void {
-    const rest = this.rest;
+    const rest = this.restPos;
     restPositions(this.dims, rest);
     for (let i = 0; i < BONE_COUNT; i++) {
       const parent = BONE_PARENT[i];
@@ -312,7 +508,8 @@ class Rig implements CharacterRig {
       if (BONE_MIRROR[i]) bones[i].rotation.set(out[c], -out[c + 1], -out[c + 2]);
       else bones[i].rotation.set(out[c], out[c + 1], out[c + 2]);
     }
-    const rest = this.rest;
+    const rest = this.restPos;
+    this.body.rotation.y = out[POSE_SPIN];
     bones[B_HIPS].position.set(rest[0] + out[POSE_PX], rest[1] + out[POSE_PY], rest[2] + out[POSE_PZ]);
 
     // Blob shadow: shrinks when the body leaves the ground, stretches under a body lying down.

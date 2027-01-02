@@ -101,7 +101,7 @@ async function recruitsFlow(): Promise<Game> {
 }
 
 async function skillsFlow(g: Game): Promise<Game> {
-  line('\n== five skill moves ==');
+  line('\n== taught skill moves ==');
   // Level gate: at level 4 the teacher of rainbow (L5) and curveshot (L6) must refuse.
   line(`  level now ${g.state.level}`);
   const before = g.miniParams.length;
@@ -143,12 +143,15 @@ async function skillsFlow(g: Game): Promise<Game> {
 
   await learn('joe', 'powershot', 'Learn the Power Shot', () => (g.nextMini = [{ score: 60 }]));
   ok(g.miniParams[g.miniParams.length - 1].kind === 'targets' && g.miniParams[g.miniParams.length - 1].goal === 60, 'powershot challenge is targets/60');
+  await learn('ijat', 'nutmeg', 'Learn the Nutmeg', () => (g.nextMini = [{ score: 10 }]));
+  ok(g.miniParams[g.miniParams.length - 1].kind === 'juggle' && g.miniParams[g.miniParams.length - 1].goal === 10, 'nutmeg challenge is juggle/10');
+  ok(g.state.equippedSkill !== 'nutmeg', 'the nutmeg is not put on a plain tap');
   await learn('ijat', 'rainbow', 'Learn the Rainbow Flick', () => (g.nextMini = [{ score: 20 }]));
   ok(g.miniParams[g.miniParams.length - 1].kind === 'juggle' && g.miniParams[g.miniParams.length - 1].goal === 20, 'rainbow challenge is juggle/20');
   await learn('raju', 'curveshot', 'Learn the Curve Shot', () => (g.nextMini = [{ score: 95 }]));
   ok(g.miniParams[g.miniParams.length - 1].kind === 'targets' && g.miniParams[g.miniParams.length - 1].goal === 90, 'curveshot challenge is targets/90');
 
-  ok(SKILL_IDS.every((id) => g.state.unlockedSkills.includes(id)), 'all five skills unlocked');
+  ok(SKILL_IDS.every((id) => g.state.unlockedSkills.includes(id)), 'every skill unlocked');
   ok(g.marker('raju') !== 'skill' && g.marker('yana') !== 'skill', 'skill markers gone');
 
   // Equip and check what a match would receive.

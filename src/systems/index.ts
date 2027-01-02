@@ -24,6 +24,7 @@ import type {
 import { ATTRIBUTE_KEYS, ATTR_MAX, ATTR_MIN, POSITIONS, profileToLook } from '../core/contracts';
 import { RECRUITS } from '../data/cast';
 import { FIXTURES } from '../data/fixtures';
+import { MOVES } from '../data/moves';
 import { SKILLS } from '../data/skills';
 import { matchLines, minigameLines } from './awards';
 import type { AwardLine } from './awards';
@@ -361,7 +362,8 @@ export function createProgression(ctx: GameContext): ProgressionApi {
     }
     if (state.unlockedSkills.includes(id)) return;
     state.unlockedSkills.push(id);
-    if (state.equippedSkill === null) state.equippedSkill = id;
+    // A prompted move has its own moment; it is no use as the move of a plain tap.
+    if (state.equippedSkill === null && !MOVES[id].prompted) state.equippedSkill = id;
     ctx.events.emit('skill:unlocked', { id });
     changed();
   }

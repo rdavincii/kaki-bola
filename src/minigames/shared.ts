@@ -1,6 +1,6 @@
 /** Helpers both minigame scenes use to talk to the rest of the game. */
 import * as THREE from 'three';
-import type { AttributeKey, CharacterLook, GameContext, MinigameHud, MinigameKind, MinigameParams } from '../core/contracts';
+import type { AttributeKey, CharacterLook, ClipOptions, GameContext, MinigameHud, MinigameKind, MinigameParams } from '../core/contracts';
 import { profileToLook } from '../core/contracts';
 import { PALETTE, mat } from '../core/gfx';
 import { BASE_ATTRIBUTE } from './rules/common';
@@ -114,3 +114,6 @@ export function easeOutBack(u: number): number {
   const v = u - 1;
   return 1 + c3 * v * v * v + c1 * v * v;
 }
+
+/** The ball leaves on the tick of the kick, so the boot must be there at once. */
+export const KICK_NOW: ClipOptions = { contactIn: 0.04 };

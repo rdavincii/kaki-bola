@@ -3,7 +3,7 @@
  * a full pose into a Float32Array. Nothing here allocates.
  *
  * Pose layout: 3 floats (rx, ry, rz) per bone in skeleton order, then the hips offset
- * (x, y, z) in metres.
+ * (x, y, z) in metres, then a spin of the whole body.
  *
  * Sign conventions (character faces +Z, its left is +X):
  * - Limbs hang down, so rx < 0 swings a limb FORWARD, rx > 0 backward.
@@ -14,9 +14,9 @@
  * - Hips, spine, head: rx > 0 leans forward, ry > 0 turns left, rz > 0 tilts to the right.
  */
 import type { AnimState, OneShot } from '../core/contracts';
-import { SHIN_LEN, THIGH_LEN, Y_ANKLE, Y_HIP } from './skeleton';
+import { SHIN_LEN, THIGH_LEN } from './skeleton';
 
-export const POSE_SIZE = 42;
+export const POSE_SIZE = 43;
 
 const HIPS = 0;
 const SPINE = 3;
@@ -34,14 +34,19 @@ const FOOT_R = 36;
 export const POSE_PX = 39;
 export const POSE_PY = 40;
 export const POSE_PZ = 41;
+/** Whole body turned about the vertical axis, feet and all. Used by the roulette. */
+export const POSE_SPIN = 42;
 const PY = POSE_PY;
 const PZ = POSE_PZ;
 const Y = 1;
 const Z = 2;
 
-/** Channel of the hips pitch and yaw, read by the rig for the shadow and for unwinding spins. */
+/** Channel of the hips pitch, read by the rig for the shadow. */
 export const POSE_HIPS_RX = HIPS;
-export const POSE_HIPS_RY = HIPS + Y;
+/** Channels of each leg, left and right, for the solver in gait.ts. */
+export const LEG_THIGH = [THIGH_L, THIGH_R] as const;
+export const LEG_SHIN = [SHIN_L, SHIN_R] as const;
+export const LEG_FOOT = [FOOT_L, FOOT_R] as const;
 
 const TAU = Math.PI * 2;
 
@@ -76,31 +81,6 @@ function squat(o: Float32Array, a: number): void {
   o[PZ] -= (THIGH_LEN - SHIN_LEN) * Math.sin(a);
 }
 
-/** Sole of the boot relative to the ankle: how far the heel and the toe reach along Z. */
-const HEEL_Z = 0.088;
-const TOE_Z = 0.188;
-
-/** Lowest point of one leg's sole below the hip joint, for a leg swinging in the forward plane. */
-function legReach(thighPitch: number, knee: number, foot: number): number {
-  const shinPitch = thighPitch + knee;
-  const footPitch = shinPitch + foot;
-  const c = Math.cos(footPitch);
-  const s = Math.sin(footPitch);
-  const heel = -Y_ANKLE * c + HEEL_Z * s;
-  const toe = -Y_ANKLE * c - TOE_Z * s;
-  return -THIGH_LEN * Math.cos(thighPitch) - SHIN_LEN * Math.cos(shinPitch) + (heel < toe ? heel : toe);
-}
-
-/**
- * The hips offset that puts the lower foot exactly on the ground for the leg angles in the pose.
- * `lean` is the forward pitch of the hips.
- */
-export function groundedHipsY(o: Float32Array, lean: number): number {
-  const l = legReach(lean + o[THIGH_L], o[SHIN_L], o[FOOT_L]);
-  const r = legReach(lean + o[THIGH_R], o[SHIN_R], o[FOOT_R]);
-  return -Y_HIP - (l < r ? l : r);
-}
-
 /* ------------------------------------------------------------------ */
 /* Looping states                                                      */
 /* ------------------------------------------------------------------ */
@@ -127,79 +107,81 @@ function idle(o: Float32Array, t: number): void {
   o[FORE_R] = -0.2 - 0.02 * br;
 }
 
-function walk(o: Float32Array, p: number): void {
-  stand(o);
-  const s = Math.sin(p);
-  const swL = 0.5 + 0.5 * Math.cos(p + 0.35);
-  const swR = 1 - swL;
-  o[THIGH_L] = -0.05 - 0.42 * s;
-  o[THIGH_R] = -0.05 + 0.42 * s;
-  o[SHIN_L] = 0.1 + 0.8 * swL * swL;
-  o[SHIN_R] = 0.1 + 0.8 * swR * swR;
-  o[FOOT_L] = -(o[THIGH_L] + o[SHIN_L]) * 0.75;
-  o[FOOT_R] = -(o[THIGH_R] + o[SHIN_R]) * 0.75;
-  o[ARM_L] = 0.02 + 0.42 * s;
-  o[ARM_R] = 0.02 - 0.42 * s;
-  o[FORE_L] = -0.3 + 0.14 * s;
-  o[FORE_R] = -0.3 - 0.14 * s;
-  o[HIPS + Y] = -0.07 * s;
-  o[SPINE + Y] = 0.16 * s;
-  o[HEAD + Y] = -0.09 * s;
-  o[HIPS + Z] = 0.025 * Math.cos(p);
-  o[SPINE + Z] = -0.03 * Math.cos(p);
-  o[SPINE] = 0.05;
-  o[HEAD] = -0.04;
-  // The lower foot is always on the ground: the bob comes from the legs themselves.
-  o[PY] = groundedHipsY(o, 0);
+const mid = (a: number, b: number, k: number): number => a + (b - a) * k;
+
+/** Upper body and hips height while moving over the ground. The legs come from gait.ts. */
+const loose = new Float32Array(80);
+
+export interface Motion {
+  /** Body metres per second, and the parts along and across the body. */
+  speed: number;
+  forward: number;
+  across: number;
+  /** Cycle of the left foot, 0..1, and the share of it the foot is down. */
+  cycle: number;
+  share: number;
+  /** Lean from speed and acceleration, radians: forward, and to the right. */
+  pitch: number;
+  roll: number;
+  /** Hips turned toward the line of travel. */
+  hipTurn: number;
+  /** 0..1 with the ball at the feet. */
+  ball: number;
+  /** Heading of the ball as the character sees it, radians, + to the left. */
+  ballYaw: number;
 }
 
-/** k = 0 is a run, k = 1 a flat-out sprint. */
-function run(o: Float32Array, p: number, k: number): void {
-  stand(o);
-  const s = Math.sin(p);
-  const c = Math.cos(p);
-  const amp = 0.62 + 0.2 * k;
-  // Swing: the knee folds just after the foot leaves the ground. Stance: it gives a little under the body.
-  const swL = 0.5 + 0.5 * Math.cos(p + 0.7);
-  const swR = 1 - swL;
-  const stL = c < 0 ? c * c : 0;
-  const stR = c > 0 ? c * c : 0;
-  const lean = 0.1 + 0.07 * k;
-  o[HIPS] = lean;
-  o[THIGH_L] = -0.22 - lean - amp * s;
-  o[THIGH_R] = -0.22 - lean + amp * s;
-  const flex = 1.25 + 0.25 * k;
-  o[SHIN_L] = 0.3 + flex * swL * Math.sqrt(swL) + 0.45 * stL;
-  o[SHIN_R] = 0.3 + flex * swR * Math.sqrt(swR) + 0.45 * stR;
-  // Flat on the ground under the body, toes trailing in the air.
-  o[FOOT_L] = -(lean + o[THIGH_L] + o[SHIN_L]) * (0.5 + 0.5 * stL) + 0.12 * (1 - stL);
-  o[FOOT_R] = -(lean + o[THIGH_R] + o[SHIN_R]) * (0.5 + 0.5 * stR) + 0.12 * (1 - stR);
-  o[SPINE] = 0.12 + 0.12 * k;
-  o[HEAD] = -0.2 - 0.16 * k;
-  o[HIPS + Y] = -0.1 * s;
-  o[SPINE + Y] = 0.27 * s;
-  o[HEAD + Y] = -0.17 * s;
-  o[SPINE + Z] = -0.04 * c;
-  const arm = 0.8 + 0.25 * k;
-  o[ARM_L] = 0.12 + arm * s;
-  o[ARM_R] = 0.12 - arm * s;
-  o[ARM_L + Y] = -0.3;
-  o[ARM_R + Y] = -0.3;
-  o[ARM_L + Z] = 0.16;
-  o[ARM_R + Z] = 0.16;
-  o[FORE_L] = -1.5 - 0.1 * k + 0.3 * s;
-  o[FORE_R] = -1.5 - 0.1 * k - 0.3 * s;
-  // Never below the ground. Lowest under the standing leg, floating a little between strides.
-  const grounded = groundedHipsY(o, lean);
-  const flight = RUN_BASE + RUN_BASE_K * k + (RUN_HOP + RUN_HOP_K * k) * s * s;
-  o[PY] = grounded > flight ? grounded : flight;
+/** Standing, walking, running and sprinting in one: everything follows the speed. */
+export function motionPose(o: Float32Array, t: number, m: Motion): void {
+  idle(o, t);
+  const go = smooth((m.speed - 0.1) / 0.9);
+  const l = loose;
+  if (go > 0) {
+    const run = smooth((m.speed - 1.4) / 1.8);
+    const k = smooth((m.speed - 4.4) / 2.2);
+    stand(l);
+    // +1 when the left foot lands in front, -1 when the right one does.
+    const s = Math.cos(m.cycle * TAU);
+    const c = Math.sin(m.cycle * TAU);
+    // Backing off or stepping sideways: the arms hardly swing.
+    const drive = m.speed > 0.1 ? Math.max(0.25, m.forward / m.speed) : 1;
+    const arm = (mid(0.42, 0.8, run) + 0.25 * k) * drive * (1 - 0.18 * m.ball);
+    l[HIPS + Y] = -mid(0.07, 0.1, run) * s;
+    l[SPINE + Y] = mid(0.16, 0.27, run) * s * drive;
+    l[HEAD + Y] = -mid(0.09, 0.17, run) * s * drive;
+    l[SPINE + Z] = 0.035 * c;
+    l[SPINE] = mid(0.05, 0.08, run) + 0.06 * k + 0.05 * m.ball;
+    l[HEAD] = -0.04 - 0.08 * run;
+    l[ARM_L] = mid(0.02, 0.12, run) + arm * s;
+    l[ARM_R] = mid(0.02, 0.12, run) - arm * s;
+    l[ARM_L + Y] = l[ARM_R + Y] = -0.3 * run;
+    // Elbows out a little more on the ball, for balance and to keep others off.
+    l[ARM_L + Z] = l[ARM_R + Z] = 0.1 + 0.07 * run + 0.16 * m.ball;
+    l[FORE_L] = -mid(0.3, 1.5, run) - 0.1 * k + mid(0.14, 0.3, run) * s;
+    l[FORE_R] = -mid(0.3, 1.5, run) - 0.1 * k - mid(0.14, 0.3, run) * s;
+    // Lowest in the middle of a stance, floating between two steps.
+    const hop = 0.5 - 0.5 * Math.cos(2 * TAU * (m.cycle - m.share * 0.5));
+    l[PY] = mid(-0.02, -0.075, run) + (0.05 + 0.015 * k) * run * hop - 0.02 * m.ball;
+    for (let i = 0; i < THIGH_L; i++) o[i] += (l[i] - o[i]) * go;
+    o[PY] += (l[PY] - o[PY]) * go;
+    o[PZ] *= 1 - go;
+  }
+  o[HIPS] += m.pitch * 0.6;
+  o[SPINE] += m.pitch * 0.4;
+  o[HIPS + Z] += m.roll * 0.6;
+  o[SPINE + Z] += m.roll * 0.4;
+  o[HIPS + Y] += m.hipTurn;
+  o[SPINE + Y] -= m.hipTurn * 0.8;
+  // The head stays level and the eyes drop to the ball.
+  o[HEAD] += -m.pitch * 0.8 + 0.2 * m.ball;
+  o[HEAD + Z] -= m.roll * 0.8;
+  o[HEAD + Y] += clampTo(m.ballYaw, 0.7) * 0.5 * m.ball;
+  // The arm on the outside of a turn comes up.
+  const out = Math.min(0.5, Math.abs(m.roll) * 1.5);
+  o[(m.roll > 0 ? ARM_L : ARM_R) + Z] += out;
 }
 
-/* Hips height of the run between ground contacts: base at mid-stance plus a hop, by sprint amount k. */
-const RUN_BASE = -0.07;
-const RUN_BASE_K = -0.01;
-const RUN_HOP = 0.045;
-const RUN_HOP_K = 0.015;
+const clampTo = (x: number, a: number): number => (x < -a ? -a : x > a ? a : x);
 
 function talk(o: Float32Array, t: number): void {
   idle(o, t);
@@ -315,31 +297,18 @@ function juggle(o: Float32Array, t: number): void {
  */
 export const JUGGLE_PERIOD = 1.1;
 
-/** Full stride cycles per second for the three gaits. */
-const CADENCE: Partial<Record<AnimState, number>> = { walk: 1.35, run: 1.95, sprint: 2.4 };
-
-export function cadenceOf(state: AnimState): number {
-  return CADENCE[state] ?? 0;
-}
-
 /**
  * Write the pose of a looping state.
  * @param t seconds in this state (already offset per character so a crowd is not in sync)
- * @param phase stride phase in radians, shared by walk, run and sprint
+ * @param m how the character moves, for the states that go over the ground
  */
-export function poseState(state: AnimState, o: Float32Array, t: number, phase: number): void {
+export function poseState(state: AnimState, o: Float32Array, t: number, m: Motion): void {
   switch (state) {
     case 'idle':
-      idle(o, t);
-      break;
     case 'walk':
-      walk(o, phase);
-      break;
     case 'run':
-      run(o, phase, 0);
-      break;
     case 'sprint':
-      run(o, phase, 1);
+      motionPose(o, t, m);
       break;
     case 'talk':
       talk(o, t);
@@ -362,62 +331,6 @@ export function poseState(state: AnimState, o: Float32Array, t: number, phase: n
 /* ------------------------------------------------------------------ */
 /* One-shots (right-footed)                                            */
 /* ------------------------------------------------------------------ */
-
-/** Laces shot: wind up, whip through, follow through with a small hop. Contact at u = 0.36. */
-function kick(o: Float32Array, u: number): void {
-  stand(o);
-  const wind = pulse(u, 0, 0.18, 0.36);
-  const swing = pulse(u, 0.2, 0.44, 1);
-  const plant = pulse(u, 0, 0.3, 1);
-  o[THIGH_L] = -0.22 * plant;
-  o[SHIN_L] = 0.5 * plant;
-  o[FOOT_L] = -0.28 * plant;
-  // The hips rise through contact so the pointed toe clears the ground.
-  o[PY] = -0.035 * plant + 0.05 * pulse(u, 0.4, 0.58, 0.85) + 0.075 * pulse(u, 0.2, 0.33, 0.48);
-  o[THIGH_R] = 0.8 * wind - 1.25 * swing;
-  o[THIGH_R + Z] = 0.08 * plant;
-  o[SHIN_R] = 1.55 * wind + 0.3 * pulse(u, 0.5, 0.75, 1) + 0.3 * pulse(u, 0.24, 0.33, 0.44);
-  o[FOOT_R] = 0.5 * pulse(u, 0.05, 0.4, 0.8);
-  o[HIPS + Y] = -0.28 * wind + 0.32 * swing;
-  o[SPINE + Y] = 0.3 * wind - 0.4 * swing;
-  o[SPINE] = -0.14 * wind + 0.26 * swing;
-  o[HEAD] = 0.22 * plant - 0.12 * swing;
-  o[HEAD + Y] = -(o[HIPS + Y] + o[SPINE + Y]) * 0.8;
-  o[ARM_L] = -0.95 * wind + 0.55 * swing;
-  o[ARM_L + Z] = 0.25 + 0.5 * wind + 0.35 * swing;
-  o[FORE_L] = -0.5 - 0.3 * wind;
-  o[ARM_R] = 0.75 * wind - 0.45 * swing;
-  o[ARM_R + Z] = 0.3 + 0.45 * swing;
-  o[FORE_R] = -0.4;
-}
-
-/** Side-foot pass: the foot opens out and pushes through low. Contact at u = 0.38. */
-function pass(o: Float32Array, u: number): void {
-  stand(o);
-  const wind = pulse(u, 0, 0.18, 0.38);
-  const push = pulse(u, 0.2, 0.46, 1);
-  const open = pulse(u, 0, 0.35, 1);
-  const plant = pulse(u, 0, 0.3, 1);
-  o[THIGH_L] = -0.14 * plant;
-  o[SHIN_L] = 0.32 * plant;
-  o[FOOT_L] = -0.18 * plant;
-  o[PY] = -0.016 * plant;
-  o[THIGH_R] = 0.42 * wind - 0.62 * push;
-  o[THIGH_R + Y] = 0.95 * open;
-  o[THIGH_R + Z] = 0.1 * open;
-  o[SHIN_R] = 0.55 * wind + 0.12 * push;
-  o[FOOT_R] = -0.15 * open;
-  o[HIPS + Y] = -0.12 * wind + 0.14 * push;
-  o[SPINE + Y] = 0.14 * wind - 0.18 * push;
-  o[SPINE] = 0.1 * plant;
-  o[HEAD] = 0.14 * plant;
-  o[ARM_L] = -0.45 * wind + 0.3 * push;
-  o[ARM_L + Z] = 0.25 + 0.25 * open;
-  o[FORE_L] = -0.5;
-  o[ARM_R] = 0.4 * wind - 0.25 * push;
-  o[ARM_R + Z] = 0.25 + 0.3 * open;
-  o[FORE_R] = -0.4;
-}
 
 /** Slide tackle: drops onto the left hip, right leg out in front, then back to the feet. */
 function tackle(o: Float32Array, u: number): void {
@@ -444,128 +357,6 @@ function tackle(o: Float32Array, u: number): void {
   o[ARM_R] = -0.5 * e;
   o[ARM_R + Z] = 0.1 + 0.95 * e;
   o[FORE_R] = -0.16 - 0.5 * e;
-}
-
-/** Step-over: the right foot circles over the ball from inside to outside, then a burst off it to the left. */
-function stepover(o: Float32Array, u: number): void {
-  stand(o);
-  const lift = pulse(u, 0, 0.27, 0.56);
-  const feint = pulse(u, 0.08, 0.4, 0.72);
-  const burst = pulse(u, 0.56, 0.8, 1);
-  squat(o, 0.16 * pulse(u, 0, 0.5, 1));
-  o[THIGH_R] += -0.8 * lift;
-  o[THIGH_R + Z] = -0.38 * pulse(u, 0, 0.12, 0.3) + 0.62 * pulse(u, 0.2, 0.44, 0.72);
-  o[SHIN_R] += 0.75 * lift;
-  o[FOOT_R] += -0.2 * lift;
-  o[THIGH_L] += -0.55 * burst;
-  o[SHIN_L] += 0.7 * burst;
-  o[THIGH_L + Z] = 0.3 * burst;
-  o[SPINE + Z] = 0.26 * feint - 0.26 * burst;
-  o[HIPS + Y] = -0.38 * feint + 0.34 * burst;
-  o[SPINE + Y] = -0.2 * feint + 0.22 * burst;
-  o[HEAD + Y] = 0.45 * feint - 0.4 * burst;
-  o[SPINE] = 0.16;
-  o[HEAD] = 0.1;
-  o[ARM_R + Z] = 0.25 + 0.75 * feint;
-  o[ARM_R] = 0.3 * feint - 0.5 * burst;
-  o[ARM_L + Z] = 0.25 + 0.6 * burst;
-  o[ARM_L] = -0.6 * feint + 0.35 * burst;
-  o[FORE_L] = -0.7;
-  o[FORE_R] = -0.7;
-}
-
-/** Roulette: one full turn to the left, dragging the ball with the right sole and then the left. */
-function roulette(o: Float32Array, u: number): void {
-  stand(o);
-  const spin = ramp(u, 0.04, 0.94);
-  const mid = pulse(u, 0, 0.5, 1);
-  squat(o, 0.14 * mid);
-  o[HIPS + Y] = TAU * spin;
-  o[PY] += 0.03 * pulse(u, 0.3, 0.5, 0.7);
-  const dragR = pulse(u, 0, 0.2, 0.46);
-  const dragL = pulse(u, 0.42, 0.66, 0.92);
-  o[THIGH_R] += -0.62 * dragR;
-  o[SHIN_R] += 0.5 * dragR;
-  o[FOOT_R] += 0.25 * dragR;
-  o[THIGH_L] += -0.62 * dragL;
-  o[SHIN_L] += 0.55 * dragL;
-  o[FOOT_L] += 0.25 * dragL;
-  o[SPINE] = 0.16 * mid;
-  o[SPINE + Z] = -0.12 * mid;
-  o[HEAD] = 0.12 * mid;
-  o[ARM_L + Z] = 0.1 + 0.8 * mid;
-  o[ARM_R + Z] = 0.1 + 0.8 * mid;
-  o[ARM_L] = 0.2 * mid;
-  o[ARM_R] = -0.2 * mid;
-  o[FORE_L] = -0.16 - 0.35 * mid;
-  o[FORE_R] = -0.16 - 0.35 * mid;
-}
-
-/** Rainbow flick: crouch over the ball, hop and whip both heels up behind, look up after it. */
-function rainbow(o: Float32Array, u: number): void {
-  stand(o);
-  const crouch = pulse(u, 0, 0.18, 0.32) + 0.7 * pulse(u, 0.66, 0.8, 1);
-  const flick = pulse(u, 0.2, 0.44, 0.72);
-  const air = pulse(u, 0.24, 0.47, 0.72);
-  squat(o, 0.42 * crouch);
-  o[PY] += 0.15 * air;
-  o[THIGH_L] += 0.3 * flick;
-  o[THIGH_R] += 0.22 * flick;
-  o[SHIN_L] += 1.75 * flick;
-  o[SHIN_R] += 1.9 * flick;
-  o[FOOT_L] += 0.5 * flick;
-  o[FOOT_R] += 0.5 * flick;
-  o[SPINE] = 0.34 * pulse(u, 0, 0.26, 0.6) - 0.1 * pulse(u, 0.5, 0.72, 1);
-  o[HEAD] = 0.2 * pulse(u, 0, 0.2, 0.42) - 0.42 * pulse(u, 0.42, 0.68, 1);
-  const armsBack = pulse(u, 0, 0.2, 0.4);
-  const armsUp = pulse(u, 0.28, 0.52, 0.92);
-  o[ARM_L] = 0.6 * armsBack - 1.5 * armsUp;
-  o[ARM_R] = 0.6 * armsBack - 1.5 * armsUp;
-  o[ARM_L + Z] = 0.16 + 0.3 * armsUp;
-  o[ARM_R + Z] = 0.16 + 0.3 * armsUp;
-  o[FORE_L] = -0.3 - 0.4 * armsUp;
-  o[FORE_R] = -0.3 - 0.4 * armsUp;
-}
-
-/** Lane change: one sole rolls the ball across, a hop sideways off the other foot, hips stay square. */
-function lanechange(o: Float32Array, u: number): void {
-  stand(o);
-  const roll = pulse(u, 0, 0.35, 0.8);
-  const land = pulse(u, 0.45, 0.75, 1);
-  squat(o, 0.18 * pulse(u, 0, 0.3, 1));
-  o[PY] += 0.07 * pulse(u, 0.15, 0.45, 0.75);
-  o[THIGH_R] += -0.5 * roll;
-  o[THIGH_R + Z] = 0.42 * roll;
-  o[SHIN_R] += 0.55 * roll;
-  o[THIGH_L] += -0.25 * land;
-  o[THIGH_L + Z] = 0.42 * land + 0.2 * roll;
-  o[SHIN_L] += 0.35 * land;
-  o[SPINE] = 0.2 * roll;
-  o[HEAD] = 0.1 * roll;
-  o[ARM_L + Z] = 0.15 + 0.85 * roll;
-  o[ARM_R + Z] = 0.15 + 0.85 * roll;
-  o[FORE_L] = -0.45;
-  o[FORE_R] = -0.45;
-}
-
-/** Drag back: the right sole pulls the ball under the body while the weight rocks backward. */
-function dragback(o: Float32Array, u: number): void {
-  stand(o);
-  const reach = pulse(u, 0, 0.18, 0.5);
-  const pull = pulse(u, 0.25, 0.6, 1);
-  squat(o, 0.2 * pulse(u, 0, 0.45, 1));
-  o[THIGH_R] += -0.85 * reach + 0.35 * pull;
-  o[SHIN_R] += 0.35 * reach + 0.8 * pull;
-  o[FOOT_R] += -0.35 * reach + 0.3 * pull;
-  o[THIGH_L] += -0.2 * pull;
-  o[SPINE] = 0.28 * reach - 0.06 * pull;
-  o[HEAD] = 0.16 * reach;
-  o[ARM_L] = -0.7 * reach + 0.3 * pull;
-  o[ARM_R] = 0.4 * reach - 0.4 * pull;
-  o[ARM_L + Z] = 0.2 + 0.6 * pull;
-  o[ARM_R + Z] = 0.2 + 0.6 * pull;
-  o[FORE_L] = -0.5;
-  o[FORE_R] = -0.5;
 }
 
 /** Goal celebration: crouch, leap with a fist in the air, land, both arms up. */
@@ -596,21 +387,6 @@ function celebrate(o: Float32Array, u: number, t: number): void {
   o[HEAD] = -0.28 * armsUp;
 }
 
-/** Friendly wave with the right hand. */
-function wave(o: Float32Array, u: number, t: number): void {
-  stand(o);
-  const e = ramp(u, 0, 0.16) * (1 - ramp(u, 0.82, 1));
-  squat(o, 0.05);
-  o[ARM_R + Z] = 0.1 + 1.65 * e;
-  o[ARM_R] = 0.1 * e;
-  o[FORE_R] = -0.16 * (1 - e);
-  o[FORE_R + Z] = (1.1 + 0.42 * Math.sin(t * 15)) * e;
-  o[SPINE + Z] = -0.07 * e;
-  o[HEAD + Z] = 0.1 * e;
-  o[HEAD] = -0.06 * e;
-  o[ARM_L + Z] = 0.1 + 0.05 * e;
-}
-
 /** Knocked over: lands on the back with the legs in the air, then rocks up onto the feet. */
 function fall(o: Float32Array, u: number): void {
   stand(o);
@@ -637,75 +413,20 @@ function fall(o: Float32Array, u: number): void {
   o[FORE_R] = -0.16 - 0.3 * lying;
 }
 
-/** Seconds each one-shot lasts. */
-export const ONE_SHOT_DURATION: Record<OneShot, number> = {
-  kick: 0.46,
-  pass: 0.36,
-  tackle: 0.7,
-  stepover: 0.66,
-  roulette: 0.7,
-  rainbow: 0.8,
-  lanechange: 0.42,
-  dragback: 0.45,
-  celebrate: 1.7,
-  wave: 1.5,
-  fall: 1.4,
-};
+/** One-shots that take the whole body, legs included. The others are layers: see clips.ts. */
+export type WholeBody = 'tackle' | 'celebrate' | 'fall';
 
-/** Seconds to blend from the current pose into each one-shot. */
-export const ONE_SHOT_BLEND_IN: Record<OneShot, number> = {
-  kick: 0.06,
-  pass: 0.05,
-  tackle: 0.07,
-  stepover: 0.07,
-  roulette: 0.07,
-  rainbow: 0.08,
-  lanechange: 0.04,
-  dragback: 0.05,
-  celebrate: 0.12,
-  wave: 0.14,
-  fall: 0.06,
-};
+export function isWholeBody(anim: OneShot): anim is WholeBody {
+  return anim === 'tackle' || anim === 'celebrate' || anim === 'fall';
+}
 
 /**
- * Write the pose of a one-shot.
+ * Write the pose of a whole-body one-shot.
  * @param u progress 0..1
  * @param t seconds since it started
  */
-export function poseOneShot(anim: OneShot, o: Float32Array, u: number, t: number): void {
-  switch (anim) {
-    case 'kick':
-      kick(o, u);
-      break;
-    case 'pass':
-      pass(o, u);
-      break;
-    case 'tackle':
-      tackle(o, u);
-      break;
-    case 'stepover':
-      stepover(o, u);
-      break;
-    case 'roulette':
-      roulette(o, u);
-      break;
-    case 'rainbow':
-      rainbow(o, u);
-      break;
-    case 'lanechange':
-      lanechange(o, u);
-      break;
-    case 'dragback':
-      dragback(o, u);
-      break;
-    case 'celebrate':
-      celebrate(o, u, t);
-      break;
-    case 'wave':
-      wave(o, u, t);
-      break;
-    case 'fall':
-      fall(o, u);
-      break;
-  }
+export function poseOneShot(anim: WholeBody, o: Float32Array, u: number, t: number): void {
+  if (anim === 'tackle') tackle(o, u);
+  else if (anim === 'celebrate') celebrate(o, u, t);
+  else fall(o, u);
 }
