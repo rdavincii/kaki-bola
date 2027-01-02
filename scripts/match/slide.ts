@@ -63,6 +63,7 @@ const stick = (sim: MatchSim, x: number, z: number, sprint = false): void => {
   sim.humanIntent.moveX = x;
   sim.humanIntent.moveZ = z;
   sim.humanIntent.sprint = sprint;
+  sim.humanIntent.stance = false;
 };
 /** Run up and down the court so nobody reaches a wall. */
 const shuttle = (t: number, leg: number): number => (Math.floor(t / leg) % 2 === 0 ? 1 : -1);
@@ -96,6 +97,27 @@ const SCENARIOS: Scenario[] = [
   { name: 'feint', seconds: 12, settle: 1, ball: true, drive: skill('feint') },
   { name: 'lane change', seconds: 12, settle: 1, ball: true, drive: skill('lanechange') },
   { name: 'roulette', seconds: 12, settle: 1, ball: true, drive: skill('roulette') },
+  {
+    name: 'street stance',
+    seconds: 12,
+    settle: 0.8,
+    ball: true,
+    drive(s, t) {
+      // Round in a circle, so it rolls the ball ahead, back and to both sides.
+      stick(s, Math.cos(t * 1.3), Math.sin(t * 1.3));
+      s.humanIntent.stance = true;
+    },
+  },
+  {
+    name: 'stance, in and out',
+    seconds: 12,
+    settle: 0.5,
+    ball: true,
+    drive(s, t) {
+      stick(s, shuttle(t, 1.6), 0);
+      s.humanIntent.stance = t % 1.1 > 0.55;
+    },
+  },
 ];
 
 function run(sc: Scenario): string {

@@ -41,8 +41,13 @@ export function patternIcon(id: MoveId): SVGSVGElement {
 
 const BUTTONS: [string, string][] = [
   ['Pass', 'Tap to pass. Swipe up for a through ball.'],
+  ['Wall', 'Pass lights up when you point at a wall close by. Tap it for a one-two, then run on.'],
   ['Shoot', 'Hold for power, let go to shoot. Swipe up to chip, or to lob a teammate from far out.'],
   ['Sprint', 'Hold to run. You can slide onto it from Pass.'],
+  [
+    'Street stance',
+    'Hold Skill Move still on the ball to shield it. Roll it with the joystick, then draw a move. Not for long: they learn to read you.',
+  ],
   ['Pressure', 'Without the ball: hold to chase it. Tap Tackle to win it.'],
 ];
 

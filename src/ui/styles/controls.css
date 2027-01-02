@@ -239,6 +239,14 @@
   background: var(--kunyit);
   text-shadow: none;
 }
+.kb-pbtn--pass.is-lit {
+  color: var(--ink);
+  background: var(--kunyit);
+  border-color: var(--cream);
+}
+.kb-pbtn--pass.is-lit .kb-pbtn__label {
+  text-shadow: none;
+}
 .kb-arrow {
   position: absolute;
   width: 0;

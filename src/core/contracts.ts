@@ -394,8 +394,11 @@ export interface RoamParams {
 /* Art department (src/art)                                            */
 /* ------------------------------------------------------------------ */
 
-/** Looping animation states. */
-export type AnimState = 'idle' | 'walk' | 'run' | 'sprint' | 'talk' | 'cheer' | 'sad' | 'sit' | 'juggle';
+/**
+ * Looping animation states. 'stance' is the street stance: low and side-on, one sole on the ball
+ * (call setBall every frame). The foot is the one on the ball's side, and the head looks the other way.
+ */
+export type AnimState = 'idle' | 'walk' | 'run' | 'sprint' | 'stance' | 'talk' | 'cheer' | 'sad' | 'sit' | 'juggle';
 /** One-shot animations. The rig returns to its looping state when one ends. */
 export type OneShot =
   | 'kick'

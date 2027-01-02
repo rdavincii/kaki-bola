@@ -90,7 +90,7 @@ export const TUNING = {
   rimHair: 0.4,
 
   /* Band highlight on hair. */
-  hairStrength: 0.45,
+  hairStrength: 0.34,
   /** Higher = narrower band. */
   hairPower: 90,
   hairLo: 0.35,
@@ -100,18 +100,37 @@ export const TUNING = {
 
   /* Outline (high quality only). */
   outline: true,
-  /** Metres, for a character up to outlineRef metres from the camera. */
-  outlineWidth: 0.011,
+  /** Metres, for a character outlineRef metres from the camera. */
+  outlineWidth: 0.0095,
   /** Beyond this distance the line grows with distance, so it keeps its width on screen. */
   outlineRef: 5,
   /** ... up to this multiple of outlineWidth. */
   outlineMaxScale: 3,
+  /** Nearer than that it gets thinner, down to this fraction, so a portrait is not drawn in marker. */
+  outlineMinScale: 0.5,
   /**
    * Characters farther than this (metres, through the town camera's 58 degree lens) lose their
    * outline and its draw call. A narrower lens shows them larger and keeps the line for longer:
-   * about 31 m through the match camera.
+   * about 24 m through the match camera.
    */
-  outlineFar: 18,
+  outlineFar: 14,
+  /**
+   * Characters nearer than this (metres, through the same 58 degree lens) are drawn with the
+   * detailed model, on high and on low quality. They keep it for detailHold metres more, so
+   * that nobody flickers between the two.
+   */
+  detailFar: 13,
+  detailFarLow: 5,
+  detailHold: 1,
+  /** ...but only this many of them, the nearest first. Everyone in a 3v3 match fits. */
+  detailMost: 6,
+  /**
+   * With more than `crowd` characters around, as in town, the triangles only stretch to this
+   * many, this near: the player and whoever they talk to.
+   */
+  detailMostInCrowd: 2,
+  detailFarInCrowd: 8,
+  crowd: 10,
   ink: 0x1b1a2e,
   /** How much of the surface colour shows in the line. 0 = pure ink. */
   inkTint: 0.07,
@@ -197,7 +216,7 @@ export function applyTuning(): void {
   UNIFORMS.uKbHairWhiten.value = t.hairWhiten;
   UNIFORMS.uKbShadowBias.value = t.shadowBias;
   UNIFORMS.uKbMore.value.set(t.ceiling > 0 ? t.ceiling : 1e6, t.skinWrap, t.floorLight, t.rimHair);
-  UNIFORMS.uKbOutline.value.set(t.outlineWidth, t.outlineRef, t.outlineMaxScale, 0);
+  UNIFORMS.uKbOutline.value.set(t.outlineWidth, t.outlineRef, t.outlineMaxScale, t.outlineMinScale);
   UNIFORMS.uKbInk.value.setHex(t.ink);
   UNIFORMS.uKbInkTint.value = t.inkTint;
   for (const fn of listeners) fn();
@@ -417,19 +436,19 @@ void RE_IndirectDiffuse_Toon( const in vec3 irradiance, const in vec3 geometryPo
 const OUTLINE_VERTEX_PARS = /* glsl */ `
 #include <common>
 attribute vec4 aKbHull;
-uniform vec4 uKbOutline; // x: width in metres, y: distance up to which the width is constant, z: most it grows
+uniform vec4 uKbOutline; // x: width in metres, y: distance at which it has that width, z: most it grows, w: least it shrinks to
 `;
 
 /**
- * Push the surface out along the averaged normals, before skinning (each vertex follows one
- * bone, so that is the same as after). The material draws back faces only: what shows is
+ * Push the surface out along the averaged normals, before skinning (the offset is small, so
+ * that is as good as after). The material draws back faces only: what shows is
  * the rim of the swollen copy round the real body.
  */
 const OUTLINE_VERTEX_BEGIN = /* glsl */ `
 #include <begin_vertex>
 {
 	float kbDistance = length( ( modelViewMatrix * vec4( position, 1.0 ) ).xyz );
-	float kbGrow = clamp( kbDistance / max( uKbOutline.y, 0.01 ), 1.0, max( uKbOutline.z, 1.0 ) );
+	float kbGrow = clamp( kbDistance / max( uKbOutline.y, 0.01 ), uKbOutline.w, max( uKbOutline.z, 1.0 ) );
 	transformed += aKbHull.xyz * ( uKbOutline.x * kbGrow * aKbHull.w );
 }
 `;

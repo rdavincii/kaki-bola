@@ -30,25 +30,35 @@ export const BONE_PARENT = [-1, B_HIPS, B_SPINE, B_SPINE, B_ARM_L, B_SPINE, B_AR
 /** True for right-side bones: their ry and rz are mirrored when a pose is applied. */
 export const BONE_MIRROR = [false, false, false, false, false, true, true, false, false, false, true, true, true];
 
-/* Joint heights. */
-export const Y_ANKLE = 0.075;
-export const Y_KNEE = 0.42;
-export const Y_HIP = 0.78;
-export const Y_HIPS = 0.8;
-export const Y_SPINE = 0.86;
-export const Y_SHOULDER = 1.21;
-export const Y_ELBOW = 0.95;
-export const Y_NECK = 1.285;
-/** Centre of the skull. */
-export const Y_HEAD = 1.487;
+/**
+ * Bones of the Blender model, in the order its vertices count them. The pose drives the first
+ * BONE_COUNT of them. The last two fold the eyes shut: the eyes are squeezed flat and the
+ * lashes come down.
+ */
+export const MODEL_BONES = [
+  'hips', 'spine', 'head', 'arm.L', 'fore.L', 'arm.R', 'fore.R',
+  'thigh.L', 'shin.L', 'foot.L', 'thigh.R', 'shin.R', 'foot.R', 'eyes', 'lids',
+];
+export const B_EYES = 13;
+export const B_LIDS = 14;
+
+/* Joint heights. The same numbers stand at the top of scripts/art/blender/build_character.py. */
+export const Y_ANKLE = 0.08;
+export const Y_KNEE = 0.465;
+export const Y_HIP = 0.865;
+export const Y_HIPS = 0.885;
+export const Y_SPINE = 0.95;
+export const Y_SHOULDER = 1.29;
+export const Y_ELBOW = 1.042;
+export const Y_NECK = 1.385;
+/** Middle of the eyes. */
+export const Y_EYES = 1.402 + 0.124 * 1.1;
+export const Z_EYES = 0.11;
+/** How far the lashes drop to close the eyes. */
+export const LID_DROP = 0.034;
 
 export const THIGH_LEN = Y_HIP - Y_KNEE;
 export const SHIN_LEN = Y_KNEE - Y_ANKLE;
-
-/* Head size (the same for every build: a big head is the charm). */
-export const HEAD_RX = 0.212;
-export const HEAD_RY = 0.212;
-export const HEAD_RZ = 0.204;
 
 export interface BuildDims {
   /** Torso width multiplier. */
@@ -68,9 +78,9 @@ export interface BuildDims {
 }
 
 export const BUILD_DIMS: Record<Build, BuildDims> = {
-  slim: { w: 0.9, d: 0.9, limb: 0.98, belly: -0.06, shoulderX: 0.226, hipX: 0.09, shadow: 0.37 },
-  normal: { w: 1, d: 1, limb: 1.14, belly: 0, shoulderX: 0.253, hipX: 0.1, shadow: 0.41 },
-  stocky: { w: 1.16, d: 1.22, limb: 1.34, belly: 0.13, shoulderX: 0.294, hipX: 0.113, shadow: 0.48 },
+  slim: { w: 0.91, d: 0.92, limb: 0.9, belly: -0.03, shoulderX: 0.173, hipX: 0.088, shadow: 0.36 },
+  normal: { w: 1, d: 1, limb: 1, belly: 0, shoulderX: 0.19, hipX: 0.095, shadow: 0.4 },
+  stocky: { w: 1.16, d: 1.2, limb: 1.17, belly: 0.12, shoulderX: 0.222, hipX: 0.111, shadow: 0.47 },
 };
 
 /** Rest position of every bone in body space, written into `out` as x, y, z triples. */

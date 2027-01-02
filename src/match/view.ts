@@ -409,7 +409,7 @@ export function createMatchView(
         rig.root.rotation.y = yaw[i];
 
         // The rig finds its own gait from how far it has moved.
-        setLoop(i, partying && speed < 1.2 ? (p.team === cheering ? 'cheer' : 'sad') : 'idle');
+        setLoop(i, partying && speed < 1.2 ? (p.team === cheering ? 'cheer' : 'sad') : p.stance ? 'stance' : 'idle');
       }
 
       // Ball.
@@ -419,7 +419,7 @@ export function createMatchView(
       let bx = skipBlend ? ball.x : lerp(f.prevBallX, ball.x, alpha);
       let bz = skipBlend ? ball.z : lerp(f.prevBallZ, ball.z, alpha);
       let ahead = 0;
-      if (owner && owner.activeSkill === null) {
+      if (owner && owner.activeSkill === null && !owner.stance) {
         ahead = VIEW.BALL_AHEAD * Math.min(1, Math.sqrt(owner.vx * owner.vx + owner.vz * owner.vz) / 4);
         f.ballAheadX = Math.sin(owner.facing);
         f.ballAheadZ = Math.cos(owner.facing);
@@ -431,7 +431,7 @@ export function createMatchView(
       for (let i = 0; i < n; i++) {
         const p = players[i];
         const mine = owner === p;
-        rigs[i].setBall(bx, by, bz, mine ? 1 : 0, mine ? p.dribblePhase : -1);
+        rigs[i].setBall(bx, by, bz, mine ? 1 : 0, mine && !p.stance ? p.dribblePhase : -1);
         rigs[i].setPlanting(p.planting);
         rigs[i].update(dt);
       }

@@ -39,7 +39,7 @@
  */
 import { BALL_RADIUS } from '../core/contracts';
 import type { Position, SkillId } from '../core/contracts';
-import { TUNE } from './sim';
+import { TUNE, stanceOdds } from './sim';
 import type { AiBrain, AiOptions, MBall, MPlayer, MatchWorld, PlayerIntent } from './types';
 
 type Pair = readonly [number, number];
@@ -300,6 +300,14 @@ export const AI = {
    */
   SKILL_RESPECT_DIST: 2.85,
   SKILL_RESPECT_NEED: 0.08,
+  /**
+   * Against the street stance a defender comes up to STANCE_STAND metres from the ball and waits:
+   * about this many seconds (give or take 30%) before they have a go, and again before the next.
+   * EASE_STANCE_WAIT is added at ease 1.
+   */
+  STANCE_STAND: 1.6,
+  STANCE_WAIT: pair(1.8, 1),
+  EASE_STANCE_WAIT: 0.8,
 
   /* ---- covering and marking ---- */
   /** The cover stands this share of the way from our goal to the ball, between these limits. */
@@ -555,6 +563,8 @@ interface Mem {
   rashRange: number;
   fooled: boolean;
   tackleCd: number;
+  /** Seconds left of watching a street stance before a go at the ball, -1 = there is none. */
+  stanceWait: number;
   /** Personal positioning error, -1..1 on two axes. */
   noiseX: number;
   noiseZ: number;
@@ -603,6 +613,7 @@ function makeMem(p: MPlayer, index: number): Mem {
     rashRange: 0.5,
     fooled: false,
     tackleCd: 0.5,
+    stanceWait: -1.5,
     noiseX: 0.5,
     noiseZ: 0.5,
     noiseTimer: 0.5,
@@ -667,6 +678,7 @@ export function createAi(opts: AiOptions): AiBrain {
     tackleMargin: at(AI.TACKLE_MARGIN),
     tackleRest: at(AI.TACKLE_REST) + AI.EASE_TACKLE_REST * ease,
     rash: at(AI.RASH) * (1 - ease),
+    stanceWait: at(AI.STANCE_WAIT) + AI.EASE_STANCE_WAIT * ease,
     rashRange: at(AI.RASH_RANGE),
     readSkill: at(AI.READ_SKILL),
     coverFrac: at(AI.COVER_FRAC),
@@ -1612,6 +1624,7 @@ export function createAi(opts: AiOptions): AiBrain {
     const reach = hyp(ball.x - c.x, ball.z - c.z) - T.DRIBBLE_DIST;
     ch += clamp(reach / 0.6, 0, 1) * T.TACKLE_LOOSE_BONUS;
     if (c.lock > 0 || c.activeSkill === 'powershot') ch += T.TACKLE_BUSY_BONUS;
+    ch += stanceOdds(c, ball, me.x, me.z);
     Q.odds = clamp(ch, T.TACKLE_MIN, T.TACKLE_MAX);
   }
 
@@ -1638,6 +1651,7 @@ export function createAi(opts: AiOptions): AiBrain {
     mem.intent.action = TACKLE_ACTION;
     mem.tackleCd = T.TACKLE_COOLDOWN + K.tackleRest * (0.7 + rand() * 0.6);
     mem.engage = 0;
+    mem.stanceWait = -1;
     S.teamLunge = AI.TACKLE_TEAM_GAP;
   }
 
@@ -1679,6 +1693,12 @@ export function createAi(opts: AiOptions): AiBrain {
       mem.fooled = rand() > K.readSkill;
     }
     mem.engage += S.dt;
+    // A street stance: watch the foot for a while, then have a go whatever the odds.
+    const go = c.stance && mem.stanceWait === 0;
+    if (!c.stance) mem.stanceWait = -1;
+    else if (mem.stanceWait < 0) mem.stanceWait = K.stanceWait * (0.7 + rand() * 0.6);
+    else mem.stanceWait = Math.max(0, mem.stanceWait - S.dt);
+    if (c.stance && !go && !S.stalled) return 0;
     if (mem.tackleCd > 0 || S.teamLunge > 0 || me.lock > 0 || bd < 0.05) return 0;
     if (helper && bd > AI.HELP_TACKLE_RANGE) return 0;
     if (mem.engage < K.tackleMinEngage && urgency < AI.TACKLE_ENGAGE_URGENCY && !S.stalled) return 0;
@@ -1728,7 +1748,7 @@ export function createAi(opts: AiOptions): AiBrain {
         need -= urgency * AI.TACKLE_URGENT_CUT;
       }
       if (mem.engage > wait) need -= AI.TACKLE_IMPATIENT_CUT;
-      if (S.stalled) need = 0;
+      if (S.stalled || go) need = 0;
       if (Q.odds + mem.noiseZ * K.oddsNoise < need) return 0;
     }
 
@@ -1785,6 +1805,8 @@ export function createAi(opts: AiOptions): AiBrain {
     if (solo && L - stand > P.hl * AI.SOLO_LINE_FRAC) stand = L - P.hl * AI.SOLO_LINE_FRAC;
     // ...and is not walked back into their own goal: they hold a line and stand the carrier up.
     if (solo && L - stand < P.hold) stand = Math.max(AI.STAND_MIN, L - P.hold);
+    // A street stance is going nowhere fast: come up to it.
+    if (c !== null && c.stance) stand = AI.STANCE_STAND;
     if (stand > L - AI.JOCKEY_GOAL_GAP) stand = Math.max(0.4, L - AI.JOCKEY_GOAL_GAP);
     let jx = cx + gx * stand;
     let jz = cz + gz * stand;

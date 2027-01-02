@@ -45,13 +45,21 @@ const FLOW = {
   /** How long NUTMEG! stays up, and how soon after it a goal still counts as its reward. */
   NUTMEG_BANNER: 0.9,
   NUTMEG_GOAL: 4,
+  /** ...and the smaller one for a wall pass that leaves an opponent behind. */
+  WALL_BANNER: 0.7,
 } as const;
 
-/** One after the other at the start of a new player's first matches. */
-const LESSONS = [
+/** One after the other at the start of a new player's first matches: these in the very first one... */
+const BASICS = [
   'Hold SHOOT for power, let go to shoot. Swipe up on it for a chip',
   'SKILL MOVE: push it left, right or down, then let go',
   'No ball? Hold PRESSURE to chase, tap TACKLE when you are close',
+];
+/** ...and these two before them from the second on, when the thumb knows where the buttons are. */
+const STREET = [
+  'PASS lights up WALL? Tap it: a one-two with the wall',
+  'Hold SKILL MOVE still for the street stance, then roll the ball',
+  ...BASICS,
 ];
 
 const AWAY_ALTERNATES = [0xf5f5f5, 0x26263a, 0xffc21a, 0xe23d28, 0x3aa7e0];
@@ -118,6 +126,7 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
   const hintPatch: Partial<MatchHud> = { hint: null };
   /** Which control lesson is on screen, -1 when there are none (left). */
   let lesson = -1;
+  let lessons: readonly string[] = BASICS;
   const sfxOpts = { volume: 1, pitch: 1 };
 
   function sfx(id: SfxId, volume = 1, pitch = 1): void {
@@ -258,7 +267,7 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
       case 'whistle':
         sfx('whistle');
         if (lesson >= 0) {
-          setHint(LESSONS[lesson]);
+          setHint(lessons[lesson]);
         } else if (t.hint === 0 && setup.teamSize > 1) {
           setHint(setup.controlMode === 'team' ? 'You control whoever is on the ball' : 'No ball? Tap Pass to call for it');
         } else if (!sim.world.goldenGoal) {
@@ -304,6 +313,12 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
           t.nutmeg = t.clock;
           nutmegBy = e.player;
         }
+        break;
+      case 'wallPass':
+        // Only one that went round somebody is worth a cheer.
+        if (e.other < 0) break;
+        sfx('crowd_cheer', 0.3, 1.2);
+        banner('One-two!', `${sim.world.players[e.player].name} and the wall`, FLOW.WALL_BANNER);
         break;
       case 'stun':
         if (e.value >= 1) sfx('tackle', 0.9, 0.7);
@@ -387,6 +402,7 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
       nutmegBy = -1;
       t.hint = 0;
       lesson = ctx.state.stats.matches < FLOW.TEACH_MATCHES ? 0 : -1;
+      lessons = ctx.state.stats.matches === 0 ? BASICS : STREET;
       shownSeconds = -1;
       shownStamina = -1;
       shownControlled = -1;
@@ -453,9 +469,9 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
         if (inPlay && shownHint !== null && !sim.world.goldenGoal) {
           t.hint += dt;
           if (t.hint >= FLOW.HINT_TIME) {
-            if (lesson >= 0 && ++lesson < LESSONS.length) {
+            if (lesson >= 0 && ++lesson < lessons.length) {
               t.hint = 0;
-              setHint(LESSONS[lesson]);
+              setHint(lessons[lesson]);
             } else {
               lesson = -1;
               setHint(null);

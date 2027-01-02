@@ -318,7 +318,7 @@ export function createMenu(shell: Shell, onChanged: () => void): Menu {
       el(
         'p',
         'kb-lede',
-        'Draw a pattern on the SKILL MOVE stick in a match. Every move you know is ready, and you can chain them. Up is the way you are running.',
+        'Draw a pattern on the SKILL MOVE stick in a match. Every move you know is ready, and you can chain them. Up is the way you are running. Hold the stick still for the street stance, and draw from there. PASS lights up WALL near a wall: that one-two everybody knows.',
       ),
     );
     const grid = el('div', 'kb-skills');

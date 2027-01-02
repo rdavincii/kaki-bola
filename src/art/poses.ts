@@ -241,18 +241,18 @@ function sad(o: Float32Array, t: number): void {
   o[SPINE + Z] = 0.02 * Math.sin(t * 0.5);
 }
 
-/** Sitting on a seat about 0.4 m high. The root is where the hips are; the feet are 0.37 m in front. */
+/** Sitting on a seat about 0.4 m high. The root is where the hips are; the feet are 0.4 m in front. */
 function sit(o: Float32Array, t: number): void {
   stand(o);
   const br = Math.sin(t * 1.7);
-  o[PY] = -0.3;
+  o[PY] = -0.385;
   // Thighs slope down a little so the soles reach the ground with the shins upright.
-  o[THIGH_L] = -1.4;
-  o[THIGH_R] = -1.4;
+  o[THIGH_L] = -1.53;
+  o[THIGH_R] = -1.53;
   o[THIGH_L + Z] = 0.1;
   o[THIGH_R + Z] = 0.1;
-  o[SHIN_L] = 1.4;
-  o[SHIN_R] = 1.4;
+  o[SHIN_L] = 1.53;
+  o[SHIN_R] = 1.53;
   o[SPINE] = 0.1 + 0.015 * br;
   o[HEAD] = -0.06;
   o[HEAD + Y] = 0.22 * Math.sin(t * 0.37) + 0.06 * Math.sin(t * 1.1);
@@ -308,6 +308,8 @@ export function poseState(state: AnimState, o: Float32Array, t: number, m: Motio
     case 'walk':
     case 'run':
     case 'sprint':
+    case 'stance':
+      // The stance itself is a layer over this: layStance in clips.ts.
       motionPose(o, t, m);
       break;
     case 'talk':

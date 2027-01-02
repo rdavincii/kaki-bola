@@ -10,12 +10,14 @@
  *
  *   With the ball     Pass    tap = pass to the teammate the stick points at
  *                             swipe up = through ball into the space ahead of them
+ *                             When it lights up WALL, a tap is a one-two with the wall
  *                     Shoot   hold to charge, release to shoot; the stick picks the corner
  *                             swipe up = chip shot, or a lob to a teammate when far from goal
  *                             swipe sideways = curve shot, swipe down = power shot (once learned)
  *                     Skill   draw a pattern and let go (src/data/moves.ts); a plain tap = the
  *                             favourite move. Every known move is there, each with its own cooldown
  *                             When the stick lights up NUTMEG, a tap (or up, then down) is that
+ *                             held still = street stance; a pattern from there works as always
  *   Without the ball  Shoot   tackle
  *                     Pass    call for the ball ('player' mode) or switch player ('team' mode)
  *                     Skill   held = pressure: run at the ball without steering
@@ -49,6 +51,15 @@ export const CONTROLS = {
   PRESS_GOAL_SIDE: 0.35,
   /** The NUTMEG offer stays up this long after the moment has gone, so it does not flicker. */
   LIT_TIME: 0.25,
+  /** The same for WALL on the Pass button. */
+  WALL_LIT_TIME: 0.15,
+  /** The skill stick held still this long is the street stance. Patterns are longer, but the thumb is on its way by then. */
+  STANCE_HOLD: 0.18,
+  /** Still means pushed no further than this; a thumb that rests further out takes the longer time. */
+  STANCE_STILL: 0.35,
+  STANCE_HOLD_OUT: 0.4,
+  /** Let go this soon and it was a tap after all. */
+  STANCE_TAP: 0.28,
   /** How long the name of a move stays above the buttons. */
   NOTE_TIME: 1.3,
   /** 'team' mode: switch to a teammate only when they are this much nearer the ball, for this long. */
@@ -109,11 +120,17 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
   /** The stick offers the nutmeg, and keeps offering it this much longer. */
   let lit = false;
   let litFor = 0;
+  /** The Pass button offers the one-two with the wall. */
+  let wallOn = false;
+  let wallFor = 0;
+  /** The skill stick is held still: the street stance, until it is let go. */
+  let stance = false;
+  let worn = false;
   let bufferTime: number = CONTROLS.BUFFER_TIME;
   const read: { side: MoveSide } = { side: 0 };
 
   // Reused action objects: a button press allocates nothing.
-  const passAction: { type: 'pass'; targetId: string | null; style: 'ground' | 'through' | 'lob' } = {
+  const passAction: { type: 'pass'; targetId: string | null; style: 'ground' | 'through' | 'lob' | 'wall' } = {
     type: 'pass',
     targetId: null,
     style: 'ground',
@@ -135,6 +152,8 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
     nearerFor = 0;
     passArmed = false;
     drawing = false;
+    stance = false;
+    intent.stance = false;
   }
 
   function queue(action: NonNullable<typeof intent.action>, keep: number = CONTROLS.BUFFER_TIME): void {
@@ -143,7 +162,7 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
     bufferTime = keep;
   }
 
-  function pass(style: 'ground' | 'through' | 'lob'): void {
+  function pass(style: 'ground' | 'through' | 'lob' | 'wall'): void {
     passAction.targetId = passTarget >= 0 ? players[passTarget].id : null;
     passAction.style = style;
     queue(passAction);
@@ -225,6 +244,20 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
       side = -dx * Math.cos(me.facing) + dz * Math.sin(me.facing) > 0 ? -1 : 1;
     }
     doMove(me, 'lanechange', side);
+  }
+
+  /** The skill stick is down and no pattern is drawn yet: resting there is the street stance. */
+  function holdStill(me: SimPlayer, heldTime: number): void {
+    if (!stance) {
+      if (me.activeSkill !== null) return;
+      if (heldTime < (input.skillPattern.push < CONTROLS.STANCE_STILL ? CONTROLS.STANCE_HOLD : CONTROLS.STANCE_HOLD_OUT)) return;
+      stance = true;
+      worn = false;
+      note('Street stance', true);
+    } else if (!worn && me.stance && me.shield <= 0) {
+      worn = true;
+      note('They have read it, move!', false);
+    }
   }
 
   /** Pressure: where to run to close the ball down. */
@@ -415,14 +448,15 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
   function pushButtons(force: boolean): void {
     const me = players[controlled];
     const hasBall = me.hasBall;
-    const key = ((controlled * 2 + (hasBall ? 1 : 0)) * 2 + (me.winded ? 1 : 0)) * 2 + (lit ? 1 : 0);
+    const key = (((controlled * 2 + (hasBall ? 1 : 0)) * 2 + (me.winded ? 1 : 0)) * 2 + (lit ? 1 : 0)) * 2 + (wallOn ? 1 : 0);
     if (!force && key === buttonKey) return;
     buttonKey = key;
     const cfg: ButtonConfig = {
       pass: {
-        label: hasBall ? 'Pass' : mode === 'player' ? 'Call' : 'Switch',
+        label: wallOn ? 'Wall' : hasBall ? 'Pass' : mode === 'player' ? 'Call' : 'Switch',
         visible: true,
         enabled: hasBall || mine.length > 1,
+        lit: wallOn,
       },
       shoot: { label: hasBall ? 'Shoot' : 'Tackle', visible: true, enabled: true },
       skill: { label: lit ? 'Nutmeg' : hasBall ? 'Skill move' : 'Pressure', visible: true, enabled: true, stick: hasBall, lit },
@@ -436,7 +470,7 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
       return controlled;
     },
     get passTarget() {
-      return passTarget;
+      return wallOn ? -1 : passTarget;
     },
     get charge() {
       return charge;
@@ -454,6 +488,10 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
         drawing = false;
         lit = false;
         litFor = 0;
+        wallOn = false;
+        wallFor = 0;
+        stance = false;
+        intent.stance = false;
         passTarget = -1;
         clearNote();
         reportCharge();
@@ -485,6 +523,10 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
       } else if (litFor > 0) litFor = me.hasBall ? litFor - dt : 0;
       lit = litFor > 0;
 
+      if (me.hasBall && sim.wallPassOn(controlled, sx, sz)) wallFor = CONTROLS.WALL_LIT_TIME;
+      else if (wallFor > 0) wallFor = me.hasBall ? wallFor - dt : 0;
+      wallOn = wallFor > 0;
+
       passTarget = me.hasBall ? choosePassTarget(me, sx, sz) : -1;
 
       const passBtn = input.button('pass');
@@ -506,7 +548,7 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
           pass('through');
           passArmed = false;
         } else if (!passBtn.pressed && (passBtn.released || !passBtn.down)) {
-          pass('ground');
+          pass(wallOn ? 'wall' : 'ground');
           passArmed = false;
         }
       }
@@ -541,6 +583,7 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
       if (skill.pressed) {
         drawing = me.hasBall;
         drawn = 0;
+        stance = false;
       }
       if (drawing) {
         const pattern = input.skillPattern;
@@ -549,17 +592,22 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
         } else if (!skill.pressed && (skill.released || !skill.down)) {
           drawing = false;
           const id = patternMove(me);
-          if (id === null) tapMove(me);
-          else doMove(me, id, read.side);
+          if (id !== null) doMove(me, id, read.side);
+          // Letting go of the stance is not a tap, unless it was over before it began.
+          else if (!stance || skill.heldTime < CONTROLS.STANCE_TAP) tapMove(me);
         } else if (pattern.count !== drawn) {
           // Name the move while it is being drawn.
           drawn = pattern.count;
           const id = patternMove(me);
           if (id !== null) announce(me, id);
+        } else if (pattern.count === 0) {
+          holdStill(me, skill.heldTime);
         }
       } else if (skill.down && !me.hasBall) {
         pressTarget();
       }
+      stance = stance && drawing;
+      intent.stance = stance;
       if (noteFor > 0 && !drawing) {
         noteFor -= dt;
         if (noteFor <= 0) clearNote();
@@ -578,9 +626,10 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
     dispose() {
       sim.setHuman(-1);
       intent.action = null;
+      intent.stance = false;
       // Hand the buttons back as we found them, for whichever scene comes next.
       ctx.ui.configureButtons({
-        pass: { label: 'Pass', visible: true, enabled: true, cooldown: 0 },
+        pass: { label: 'Pass', visible: true, enabled: true, cooldown: 0, lit: false },
         shoot: { label: 'Shoot', visible: true, enabled: true, cooldown: 0 },
         skill: { label: 'Skill move', visible: true, enabled: true, cooldown: 0, stick: true, note: null, lit: false },
         sprint: { label: 'Sprint', visible: true, enabled: true, cooldown: 0 },

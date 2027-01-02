@@ -14,7 +14,8 @@ writing anything.
   Offline, single-player. It will be wrapped with Capacitor later, so no network requests
   at runtime and no CDN assets.
 - **Look**: anime characters in real surroundings. See "The look" below. Geometry and every
-  texture are generated in code. No model or texture files.
+  texture are generated in code, except the characters, which are modelled in Blender. The game
+  itself loads no model or texture files.
 - **World**: Taman Harmoni, a fictional Malaysian neighbourhood: kampung court, mamak stall,
   park, a block of flats, school field, the rival crew's steel cage under a flyover.
   Third-person camera in free roam.
@@ -28,6 +29,14 @@ writing anything.
 - **Nutmeg**: taught by Ijat. The stick lights up NUTMEG when a defender stands right, and a tap
   does it; up, then down also works. It waits up to 0.6 s for the moment, and costs nothing when
   nobody is there. The AI never uses it.
+- **Wall pass**: nobody has to learn it. Point the joystick at a wall under 3 m away with no teammate
+  that way and Pass lights up WALL: the ball comes back off the wall about 3 m further on, behind
+  an opponent in the way, and the passer runs to meet it. Defenders can cut it out. The AI never
+  uses it.
+- **Street stance**: hold the SKILL MOVE stick still on the ball. Low and side-on, sole on the ball,
+  the joystick rolls it slowly, and a pattern drawn from there goes off at once. Tackles win less
+  often against it for a moment, but the shield wears off within 2.5 s and then they win more often.
+  Defenders come up to 1.6 m, wait and have a go. The AI never uses it.
 - **Movement**: runs have weight (`TUNE.MOMENTUM` in `src/match/sim.ts`): speed builds over a few
   steps, a run bends into a turn, turning right round takes a planted foot. The rig owns the feet
   (`src/art/gait.ts`): it reads how far the character really moved, so feet stay where they land.
@@ -55,7 +64,8 @@ of an anime film: cel-shaded people in front of richly detailed, believable back
 
 - **Characters (anime)**: cel shading in two or three tone bands, a warm subsurface-scattering
   tint where skin turns into shadow and where light comes through thin parts, a fresnel rim
-  light in the colour of the sun, a band highlight on hair, a thin dark outline.
+  light in the colour of the sun, a band highlight on hair, a thin dark outline. About five heads
+  tall, eyes that blink.
 - **Surroundings (real)**: physically based materials. Every surface says what it is made of
   and gets a normal map, a roughness map and an ambient-occlusion map made from procedural
   noise, projected in world space. A Malaysian neighbourhood that feels lived in: stained
@@ -122,7 +132,8 @@ Shared files to read (never edit):
    `@fontsource/rubik`, `typescript` 5.9, `vite` 8, `tsx`.
 6. Do not start a dev server, do not run `vite build`, do not open a browser. Other
    departments are working in the same folder at the same time.
-7. No network requests, no external URLs, no asset files. Everything is generated in code.
+7. No network requests, no external URLs, no asset files. Everything is generated in code. The
+   one exception is the character model, see "The character model" below.
 8. Other departments' modules are placeholders that throw until they finish. Code against
    the contract, not against what is in their folder today.
 
@@ -155,6 +166,32 @@ Shared files to read (never edit):
   renders with `WebGLRenderer`. When unsure how something works in r188, read the source in
   `node_modules/three/`: it is the documentation.
 - TypeScript is strict. No `any` in exported signatures.
+
+## The character model
+
+The characters are modelled and rigged in Blender 5.3. `art/character.blend` holds every piece
+once: head, outfits, hair styles, accessories, each at two levels of detail. A material's name is a
+colour slot, which the game paints from the character's look.
+
+- `scripts/art/blender/build_character.py` builds the `.blend` (tools in `kit.py`).
+- `scripts/art/blender/export_character.py` turns the `.blend` into `src/art/modelData.ts`, with the
+  shade in corners worked out per vertex. Never edit that file by hand.
+- `scripts/art/blender/preview.py` renders contact sheets.
+- `src/art/model.ts` unpacks the data and bends it to the build. `src/art/characterGeometry.ts` says
+  which pieces and colours a look gets.
+
+Change the shape in `build_character.py` and run both, or edit the `.blend` by hand and run only the
+export: building again replaces the `.blend`. A `.blend` saved by hand remembers a folder path of
+your computer, user name included, and the repository is public: check before committing one.
+
+```
+blender --background --python scripts/art/blender/build_character.py
+blender --background art/character.blend --python scripts/art/blender/export_character.py
+```
+
+The joint heights stand both at the top of `build_character.py` and in `src/art/skeleton.ts`: keep
+them the same. The detailed model (about 6,500 triangles) goes to the characters nearest to the
+camera: all six in a match, two in town. The limits are in `TUNING` in `src/art/cel.ts`.
 
 ## Phone budget
 

@@ -1,6 +1,7 @@
 /**
  * Contact sheets of a character in motion, with a striped floor so a sliding foot shows.
  * Usage: npx tsx scripts/art/motion.ts <outDir> <name:speed:clip:side:view:frames:seconds ...>
+ *   KB_FAR=1 shows the light model that is used at a distance.
  *   clip '-' for none, view side | front | 34 | match, speed in m/s (a:b ramps from a to b is not supported).
  */
 import * as THREE from 'three';
@@ -32,6 +33,8 @@ function sheet(spec: string): void {
   const withBall = clip !== '-' && !['wave', 'stumble', 'nutmegged'].includes(clip);
   if (withBall || name.includes('ball')) scene.add(ball);
   const cam = new THREE.PerspectiveCamera(30, cell / cellH, 0.1, 100);
+  const body = rig.root.getObjectByName('character-body') as THREE.SkinnedMesh;
+  const near = { matrixWorld: body.matrixWorld, projectionMatrix: cam.projectionMatrix } as unknown as THREE.Camera;
   const dt = 1 / 60;
   let z = 0, x = 0, t = 0;
   const go = (vx: number, vz: number): void => {
@@ -40,6 +43,8 @@ function sheet(spec: string): void {
     t += dt;
     rig.root.position.set(x, 0, z);
     ball.position.set(x, BALL_RADIUS, z + 0.5);
+    // The renderer would call this: it tells the rig how near the camera is.
+    if (!process.env.KB_FAR) (body.onBeforeRender as unknown as (a: null, b: null, c: THREE.Camera) => void)(null, null, near);
     rig.setBall(ball.position.x, BALL_RADIUS, ball.position.z, ball.parent ? 1 : 0, -1);
     rig.update(dt);
   };

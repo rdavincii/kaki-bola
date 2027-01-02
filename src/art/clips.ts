@@ -9,6 +9,7 @@
 import type { OneShot } from '../core/contracts';
 import type { Stride } from './gait';
 import { POSE_PX, POSE_PY, POSE_SPIN, type WholeBody } from './poses';
+import { SHIN_LEN, THIGH_LEN } from './skeleton';
 
 export type LayerClip = Exclude<OneShot, WholeBody>;
 
@@ -357,6 +358,36 @@ export function layClip(anim: LayerClip, o: Float32Array, f: ClipFrame, t: numbe
       stumble(o, t);
       break;
   }
+}
+
+/** How far the knees bend in the street stance, radians, and what that takes off the height of the hips. */
+const STANCE_BEND = 0.72;
+const STANCE_LOW = (THIGH_LEN + SHIN_LEN) * (1 - Math.cos(STANCE_BEND));
+
+/**
+ * Street stance, laid over the run by weight w like a clip but for as long as it is held. The ball
+ * is under the right sole, the opponent is to the left: weight on the left leg, chest over the
+ * knees, near arm out toward them, far arm back, eyes on them. `creep` (0..1) is how much the body
+ * is moving, t only breathes. The foot on the ball is planned by the rig.
+ */
+export function layStance(o: Float32Array, w: number, hipX: number, creep: number, t: number): void {
+  const sway = Math.sin(t * 3.1);
+  const to = (i: number, v: number): void => {
+    o[i] += (v - o[i]) * w;
+  };
+  to(PY, -STANCE_LOW + 0.012 * sway);
+  to(POSE_PX, hipX * (0.75 - 0.35 * creep));
+  to(HIPS, 0.14);
+  to(HIPS + Y, 0.2);
+  to(HIPS + Z, -0.05);
+  to(SPINE, 0.3);
+  to(SPINE + Y, 0.38 + 0.03 * sway);
+  to(SPINE + Z, 0.06);
+  to(HEAD, -0.2);
+  to(HEAD + Y, 0.62);
+  to(HEAD + Z, 0);
+  arm(o, ARM_L, -0.35, 0, 1.12 + 0.05 * sway, -0.5, w);
+  arm(o, ARM_R, 0.5, 0, 0.95 - 0.05 * sway, -0.7, w);
 }
 
 /** Swap left and right in the upper body, in place. Done before and after a mirrored clip. */

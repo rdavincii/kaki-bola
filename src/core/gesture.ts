@@ -25,6 +25,8 @@ export interface PatternView {
   readonly count: number;
   /** Net turn along the rim in radians, clockwise positive. */
   readonly sweep: number;
+  /** Furthest push from the centre so far, 1 = full travel. Small = the thumb rests on the stick. */
+  readonly push: number;
 }
 
 export interface PatternReader extends PatternView {
@@ -43,6 +45,7 @@ export function createPatternReader(): PatternReader {
   const dirs: Dir8[] = new Array<Dir8>(MAX_DIRS).fill(0);
   let count = 0;
   let sweep = 0;
+  let push = 0;
   let last = -1;
   let angle = Number.NaN;
 
@@ -54,14 +57,19 @@ export function createPatternReader(): PatternReader {
     get sweep() {
       return sweep;
     },
+    get push() {
+      return push;
+    },
     begin() {
       count = 0;
       sweep = 0;
+      push = 0;
       last = -1;
       angle = Number.NaN;
     },
     add(x, y) {
       const len = Math.sqrt(x * x + y * y);
+      if (len > push) push = len;
       if (!(len >= CENTRE)) {
         last = -1;
         angle = Number.NaN;

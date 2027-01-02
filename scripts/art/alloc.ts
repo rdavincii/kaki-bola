@@ -27,7 +27,7 @@ measure('baseline: float maths', 200000, () => {
 });
 const rig = art.createCharacter(look);
 rig.setRing(0xffc21a);
-const states: AnimState[] = ['idle', 'walk', 'run', 'sprint', 'talk', 'cheer', 'sad', 'sit', 'juggle'];
+const states: AnimState[] = ['idle', 'walk', 'run', 'sprint', 'stance', 'talk', 'cheer', 'sad', 'sit', 'juggle'];
 let n = 0;
 measure('rig.update, all states', 200000, () => {
   if (n++ % 240 === 0) rig.setState(states[(n / 240) % states.length | 0]);

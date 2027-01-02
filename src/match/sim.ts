@@ -188,6 +188,37 @@ export const TUNE = {
   /** Aiming error of a lob in metres at the landing spot, at passing 0. */
   LOB_SCATTER: 0.9,
 
+  /* ---- wall pass: a one-two with the wall ---- */
+  /**
+   * On when the stick points within WALL_COS (40 degrees) of straight at a wall less than WALL_NEAR
+   * metres away and no teammate stands within WALL_MATE_COS (45 degrees) of the stick.
+   */
+  WALL_NEAR: 3,
+  WALL_COS: 0.766,
+  WALL_MATE_COS: 0.707,
+  /** Pace of the ball; from far out it takes more, up to WALL_PACE_MAX, to come back rolling at WALL_ARRIVE. */
+  WALL_PACE: 9,
+  WALL_PACE_MAX: 11.5,
+  WALL_ARRIVE: 1.8,
+  /** It comes back this far ahead along the wall, further for a runner at speed. In a corner less will do, down to the last. */
+  WALL_AHEAD: 3,
+  WALL_AHEAD_MAX: 4.2,
+  WALL_AHEAD_MIN: 1.5,
+  /** With an opponent in the way it comes back this far behind them, but never further away than WALL_BEHIND_MAX. */
+  WALL_BEHIND: 1.5,
+  WALL_BEHIND_MAX: 5,
+  /** The passer runs past them at this distance. */
+  WALL_WIDE: 0.85,
+  /** ...and this share of the way from the wall to the passer, but at least so many metres off it. */
+  WALL_OUT: 0.7,
+  WALL_OUT_MIN: 0.55,
+  /** The ball keeps at least this far from the goal mouth, post included. */
+  WALL_GOAL_GAP: 0.35,
+  /** Aiming error, as a share of an ordinary pass. */
+  WALL_SCATTER: 0.5,
+  /** The passer runs to meet it for this long at the most. */
+  WALL_RUN_TIME: 1.7,
+
   /* ---- shooting ---- */
   /** Full-power shot speed = SHOT_SPEED_BASE + SHOT_SPEED_PER_SHOOTING * shooting/99. */
   SHOT_SPEED_BASE: 15,
@@ -251,6 +282,33 @@ export const TUNE = {
   TACKLE_COOLDOWN: 0.55,
   /** The winner of a tackle cannot be tackled straight back. */
   TACKLE_PROTECT: 0.4,
+
+  /* ---- street stance (hold the SKILL MOVE stick still) ---- */
+  /** Speed of the body while the sole rolls the ball, and the push it starts with, m/s^2. */
+  STANCE_SPEED: 1.7,
+  STANCE_ACCEL: 11,
+  /** The body stands at this angle to the nearest opponent and turns along with them at this rate. */
+  STANCE_TURN: 1.25,
+  STANCE_TURN_RATE: 10,
+  /** Somebody else must be this much nearer before it turns to them. */
+  STANCE_KEEP: 0.6,
+  /** Where the sole holds the ball: to the side away from the opponent, and ahead. It gets there at this rate, 1/s. */
+  STANCE_BALL_SIDE: 0.2,
+  STANCE_BALL_AHEAD: 0.26,
+  STANCE_BALL_RATE: 16,
+  /** Rolling, the ball runs ahead of the body by this many seconds of its speed: the sole reaches after it. */
+  STANCE_BALL_LEAD: 0.07,
+  /**
+   * Added to the odds of a tackle against it while the shield is fresh, and once it is worn out.
+   * The cost: a defender left to look at it reads the foot, so the shield fades between FRESH and
+   * WORN seconds and then the ball is easier to take than off a standing carrier. It comes back at
+   * RECOVER times that speed, so letting go for a moment does not renew it.
+   */
+  STANCE_SHIELD: -0.15,
+  STANCE_SPENT: 0.15,
+  STANCE_FRESH: 1.2,
+  STANCE_WORN: 2.5,
+  STANCE_RECOVER: 0.5,
 
   /* ---- skill moves (see src/data/skills.ts and src/data/moves.ts) ---- */
   /** The user may start another move this long after one ends; each move has its own cooldown. */
@@ -448,6 +506,10 @@ export interface SimPlayer extends MPlayer {
   exitPush: number;
   /** Who was nutmegged, or -1. */
   megVictim: number;
+  /** Street stance: which foot is on the ball (+1 right, -1 left), who it is turned to, and seconds of shield used up. */
+  stanceFoot: number;
+  stanceFoe: number;
+  stanceUsed: number;
   /** Formation shape: depth (-1 own line .. +1 theirs) and lane (-1 .. +1 of the half width). */
   baseU: number;
   baseLane: number;
@@ -482,6 +544,10 @@ export type SimEventType =
   | 'whistle'
   /** player kicked a pass. other = intended receiver or -1. value = pace 0..1. */
   | 'pass'
+  /** player collected their own wall pass. other = the opponent it went round, or -1. value = seconds it was away. */
+  | 'wallPass'
+  /** player dropped into the street stance. other = the opponent they turn to. */
+  | 'stance'
   /** player shot. value = power 0..1. skill = 'powershot' / 'curveshot' for special shots. */
   | 'shot'
   /** player brought a loose ball under control. value = how hard it came, 0..1. */
@@ -575,6 +641,8 @@ export interface MatchSim {
    * now = true: this very moment. false: near enough to get ready.
    */
   nutmegTarget(index: number, moveX: number, moveZ: number, now: boolean): number;
+  /** Would a pass by the player at `index` with this stick be a wall pass right now? */
+  wallPassOn(index: number, moveX: number, moveZ: number): boolean;
   /** The player at `index` calls for the ball (world.callerId) for a short while. */
   callForBall(index: number): void;
   /** Leave the intro: place the first kickoff. */
@@ -634,6 +702,18 @@ export function controlSpeed(attrs: Attributes): number {
   return TUNE.CONTROL_SPEED + TUNE.CONTROL_SPEED_PER_DRIBBLING * a01(attrs.dribbling);
 }
 
+/**
+ * What the street stance of carrier `c` adds to the odds of a tackle that comes from (x, z): less
+ * than nothing while the shield is fresh and the body is in the way of the ball, more than nothing
+ * once it is worn out. Somebody who comes from the ball's side meets no shield.
+ */
+export function stanceOdds(c: MPlayer, ball: MBall, x: number, z: number): number {
+  if (!c.stance) return 0;
+  const odds = lerp(TUNE.STANCE_SPENT, TUNE.STANCE_SHIELD, c.shield);
+  const open = (x - c.x) * (ball.x - c.x) + (z - c.z) * (ball.z - c.z) > 0.35 * hyp(x - c.x, z - c.z) * hyp(ball.x - c.x, ball.z - c.z);
+  return open && odds < 0 ? 0 : odds;
+}
+
 const ROLE_DEPTH: Record<Position, number> = { defender: 0, playmaker: 1, striker: 2 };
 
 /** Formation shape by team size, deepest player first: [depth u, lane]. */
@@ -675,6 +755,7 @@ const DEFEND_SPOTS: Record<number, number[][]> = {
 const KICK_NONE = 0;
 const KICK_PASS = 1;
 const KICK_SHOT = 2;
+const KICK_WALL = 3;
 
 const EVENT_CAPACITY = 64;
 
@@ -746,6 +827,8 @@ export function createMatchSim(setup: SimSetup): MatchSim {
         lock: 0,
         skillCooldown: 0,
         activeSkill: null,
+        stance: false,
+        shield: 1,
         maxSpeed,
         sprintSpeed: maxSpeed * T.SPRINT_MULT,
         homeX: 0,
@@ -756,6 +839,9 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       planting: false,
         exitPush: 0,
         megVictim: -1,
+        stanceFoot: 1,
+        stanceFoe: -1,
+        stanceUsed: 0,
         skillTime: 0,
         skillSide: 0,
         skillSpeed: 0,
@@ -889,6 +975,11 @@ export function createMatchSim(setup: SimSetup): MatchSim {
   const teamTouch = [-1, -1];
   const teamTouchTime = [0, 0];
 
+  /** The last wall pass worked out: direction and pace of the kick, seconds to the wall and back, and where it comes back. */
+  const wall = { dirX: 0.5, dirZ: 0.5, start: 0.5, speed: 0.5, hitAt: 0.5, backAt: 0.5, arrive: 0.5, x: 0.5, z: 0.5, alongX: 0.5, alongZ: 0.5 };
+  /** The one under way: who made it, for how much longer they run to meet it, the stick at the kick, the opponent it goes round. */
+  const wallRun = { by: -1, left: 0.5, hitIn: 0.5, backIn: 0.5, x: 0.5, z: 0.5, stickX: 0.5, stickZ: 0.5, alongX: 0.5, alongZ: 0.5, foe: -1 };
+
   /* ================================================================ */
   /* Ball ownership                                                   */
   /* ================================================================ */
@@ -901,6 +992,13 @@ export function createMatchSim(setup: SimSetup): MatchSim {
   }
 
   function giveBall(p: SimPlayer): void {
+    if (lastKick === KICK_WALL && lastKicker === p.index) {
+      stats.team[p.team].passesCompleted++;
+      const foe = wallRun.foe >= 0 ? players[wallRun.foe] : null;
+      const round = foe !== null && (foe.x - p.x) * wallRun.alongX + (foe.z - p.z) * wallRun.alongZ < 0;
+      emit('wallPass', p.index, round ? wallRun.foe : -1, p.team, T.WALL_RUN_TIME - wallRun.left);
+    }
+    wallRun.by = -1;
     if (lastKicker >= 0 && lastKicker !== p.index) {
       const from = players[lastKicker];
       if (from.team === p.team) {
@@ -910,7 +1008,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
           p.feedTime = stats.playTime;
         }
       } else {
-        if (lastKick === KICK_PASS) stats.team[p.team].interceptions++;
+        if (lastKick === KICK_PASS || lastKick === KICK_WALL) stats.team[p.team].interceptions++;
         p.feeder = -1;
       }
     }
@@ -942,6 +1040,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
 
   function releaseBall(p: SimPlayer): void {
     p.hasBall = false;
+    p.stance = false;
     if (ball.owner === p.index) {
       ball.owner = -1;
       ball.ownerId = null;
@@ -974,6 +1073,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     lastKick = kind;
     lastKicker = p.index;
     timers.stuck = 0;
+    wallRun.by = -1;
   }
 
   /* ================================================================ */
@@ -1013,6 +1113,238 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     p.lock = T.PASS_LOCK;
     stats.team[p.team].passes++;
     emit('pass', p.index, target.index, p.team, 0.8);
+  }
+
+  /* ---------------- wall pass ---------------- */
+
+  /**
+   * Roll the ball of `wall` forward with the physics of the match: when it meets the wall, and when
+   * it is back `out` metres off it. side: a side wall (z), else an end wall (x). False when it does
+   * not come back, or would run into a goal or its frame, on the way or afterwards.
+   */
+  function rollWall(p: SimPlayer, side: boolean, out: number): boolean {
+    const limX = hl - R;
+    const limZ = hw - R;
+    let x = p.x + wall.dirX * wall.start;
+    let z = p.z + wall.dirZ * wall.start;
+    let vx = wall.dirX * wall.speed;
+    let vz = wall.dirZ * wall.speed;
+    wall.hitAt = -1;
+    wall.backAt = -1;
+    for (let i = 1; i < 300; i++) {
+      const sp = hyp(vx, vz);
+      const ns = sp - (T.ROLL_DECEL + T.ROLL_DRAG * sp) * dt;
+      if (ns <= 0) break;
+      vx *= ns / sp;
+      vz *= ns / sp;
+      x += vx * dt;
+      z += vz * dt;
+      let hitSide = false;
+      let hitEnd = false;
+      if (Math.abs(z) > limZ) {
+        z = z > 0 ? limZ : -limZ;
+        vz *= -T.WALL_REST;
+        vx *= T.WALL_SLIDE;
+        hitSide = true;
+      }
+      if (Math.abs(x) > limX) {
+        if (Math.abs(z) < ghw + R + T.POST_RADIUS + T.WALL_GOAL_GAP) return false;
+        x = x > 0 ? limX : -limX;
+        vx *= -T.WALL_REST;
+        vz *= T.WALL_SLIDE;
+        hitEnd = true;
+      }
+      if (wall.hitAt < 0) {
+        // The other wall of a corner first: not the pass that was asked for.
+        if (side ? hitEnd : hitSide) return false;
+        if (side ? hitSide : hitEnd) wall.hitAt = i * dt;
+      } else if (wall.backAt < 0 && (side ? limZ - Math.abs(z) : limX - Math.abs(x)) >= out) {
+        wall.backAt = i * dt;
+        wall.arrive = ns;
+      }
+    }
+    return wall.backAt > 0;
+  }
+
+  /**
+   * Work out a one-two with the wall the stick points at, into `wall`. The spot it should come back
+   * to is mirrored in the wall, further away than it is by what the bounce takes off the ball, and
+   * the ball is played straight at that mirror image. False when it is not on.
+   */
+  function solveWall(p: SimPlayer, moveX: number, moveZ: number): boolean {
+    const len = hyp(moveX, moveZ);
+    if (!(len > 0.25)) return false;
+    const sx = moveX / len;
+    const sz = moveZ / len;
+    // The cones of two walls do not overlap: the stick picks one or none.
+    const side = Math.abs(sz) >= T.WALL_COS;
+    if (!side && Math.abs(sx) < T.WALL_COS) return false;
+    const toward = (side ? sz : sx) > 0 ? 1 : -1;
+    const off = (side ? hw : hl) - (side ? p.z : p.x) * toward;
+    if (off > T.WALL_NEAR) return false;
+    for (let i = 0; i < n; i++) {
+      const q = players[i];
+      if (q.team !== p.team || q === p) continue;
+      const dx = q.x - p.x;
+      const dz = q.z - p.z;
+      if (dx * sx + dz * sz > T.WALL_MATE_COS * hyp(dx, dz)) return false;
+    }
+
+    // Which way along the wall: as the stick leans, else as the run goes, else whichever works, forward first.
+    const lean = side ? sx : sz;
+    const run = side ? p.vx : p.vz;
+    const sure = Math.abs(lean) > 0.17 ? lean : Math.abs(run) > 1 ? run : 0;
+    const first = (sure !== 0 ? sure : side ? world.attackSign[p.team] : -p.z) >= 0 ? 1 : -1;
+    for (let k = 0; k < (sure !== 0 ? 1 : 2); k++) if (aimWall(p, side, toward, off - R, k === 0 ? first : -first)) return true;
+    return false;
+  }
+
+  /** One way along the wall: `gap` is how far the ball can go before it touches, `way` is +1 or -1 along x or z. */
+  function aimWall(p: SimPlayer, side: boolean, toward: number, gap: number, way: number): boolean {
+    const at = side ? p.x : p.z;
+    const room = (side ? hl : hw) - R - T.PLAYER_RADIUS - at * way;
+    if (room < T.WALL_AHEAD_MIN) return false;
+    const out = Math.max(T.WALL_OUT_MIN, gap * T.WALL_OUT);
+    const top = p.sprinting ? p.sprintSpeed : p.maxSpeed;
+    const pace = clamp((side ? p.vx : p.vz) * way, 0, top);
+    // Somebody in the way between here and there: it has to come back behind them.
+    let least: number = T.WALL_AHEAD;
+    for (let i = 0; i < n; i++) {
+      const q = players[i];
+      if (q.team === p.team) continue;
+      const on = ((side ? q.x : q.z) - at) * way;
+      const offQ = (side ? hw : hl) - (side ? q.z : q.x) * toward;
+      if (on > 0.4 && on < T.WALL_BEHIND_MAX - T.WALL_BEHIND && offQ < gap + R + 1) least = Math.max(least, on + T.WALL_BEHIND);
+    }
+    let ahead = least;
+    for (let k = 0; ; k++) {
+      ahead = Math.min(ahead, room);
+      // Straight to the mirror image: the wall keeps less of the speed into it than of the speed along it.
+      const slope = ahead / (gap + (out * T.WALL_SLIDE) / T.WALL_REST);
+      const into = 1 / Math.sqrt(1 + slope * slope);
+      const along = slope * into * way;
+      wall.dirX = side ? along : into * toward;
+      wall.dirZ = side ? into * toward : along;
+      // From the foot, but never through the wall.
+      wall.start = Math.min(T.KICK_OFFSET, (gap / into) * 0.9);
+      wall.speed = T.WALL_PACE;
+      let back = rollWall(p, side, out);
+      while ((!back || wall.arrive < T.WALL_ARRIVE) && wall.hitAt > 0 && wall.speed < T.WALL_PACE_MAX) {
+        wall.speed = Math.min(T.WALL_PACE_MAX, wall.speed + 0.5);
+        back = rollWall(p, side, out);
+      }
+      if (!back) return false;
+      if (k === 2) break;
+      // As far on as the run gets in that time, so that the two meet.
+      ahead = clamp(top * wall.backAt - ((top - pace) * (top - pace)) / 40, least, Math.max(least, T.WALL_AHEAD_MAX));
+    }
+    wall.x = side ? at + ahead * way : toward * (hl - R - out);
+    wall.z = side ? toward * (hw - R - out) : at + ahead * way;
+    wall.alongX = side ? way : 0;
+    wall.alongZ = side ? 0 : way;
+    return true;
+  }
+
+  function doWallPass(p: SimPlayer, it: PlayerIntent): boolean {
+    if (!solveWall(p, it.moveX, it.moveZ)) return false;
+    const err = tri() * T.PASS_SCATTER * T.WALL_SCATTER * (1 - a01(p.attrs.passing));
+    const c = Math.cos(err);
+    const s = Math.sin(err);
+    const dirX = wall.dirX * c + wall.dirZ * s;
+    const dirZ = wall.dirZ * c - wall.dirX * s;
+    kickBall(p, dirX, dirZ, wall.speed, 0, KICK_WALL);
+    ball.x = p.x + dirX * wall.start;
+    ball.z = p.z + dirZ * wall.start;
+    // Meant for the passer: teammates leave it alone and the passer controls it at any pace.
+    ball.passTargetId = p.id;
+    p.lock = T.PASS_LOCK;
+
+    const len = hyp(it.moveX, it.moveZ);
+    wallRun.by = p.index;
+    wallRun.left = T.WALL_RUN_TIME;
+    wallRun.hitIn = wall.hitAt;
+    wallRun.backIn = wall.backAt;
+    wallRun.x = wall.x;
+    wallRun.z = wall.z;
+    wallRun.stickX = it.moveX / len;
+    wallRun.stickZ = it.moveZ / len;
+    wallRun.alongX = wall.alongX;
+    wallRun.alongZ = wall.alongZ;
+    // The nearest opponent ahead along the wall is the one it goes round.
+    wallRun.foe = -1;
+    let near = 4;
+    for (let i = 0; i < n; i++) {
+      const q = players[i];
+      if (q.team === p.team) continue;
+      const d = hyp(q.x - p.x, q.z - p.z);
+      if (d < near && (q.x - p.x) * wall.alongX + (q.z - p.z) * wall.alongZ > 0.3) {
+        near = d;
+        wallRun.foe = i;
+      }
+    }
+    stats.team[p.team].passes++;
+    emit('pass', p.index, -1, p.team, clamp(wall.speed / 18, 0, 1));
+    return true;
+  }
+
+  /**
+   * The run on to a wall pass: to the spot it comes back to, and once it is off the wall to the
+   * ball itself. Writes into `steer`, with the share of full speed in steer.pace; false = the stick
+   * decides. The stick still points at the wall for a moment, so only a new direction takes over.
+   */
+  function steerWall(p: SimPlayer, mx: number, mz: number, len: number): boolean {
+    wallRun.left -= dt;
+    wallRun.hitIn -= dt;
+    wallRun.backIn -= dt;
+    if (wallRun.left <= 0 || ball.owner >= 0 || ball.passTargetId !== p.id) {
+      wallRun.by = -1;
+      return false;
+    }
+    let tx = wallRun.x;
+    let tz = wallRun.z;
+    let time = Math.max(0.1, wallRun.backIn);
+    if (wallRun.hitIn < 0) {
+      // Off the wall: the first place on its way that can be reached in time.
+      const sp = hyp(ball.vx, ball.vz);
+      for (let k = 0; k <= 10; k++) {
+        time = k * 0.1;
+        const roll = sp > 0.1 ? Math.max(0, 1 - ((T.ROLL_DECEL + T.ROLL_DRAG * sp) * time * 0.5) / sp) : 0;
+        tx = ball.x + ball.vx * time * roll;
+        tz = ball.z + ball.vz * time * roll;
+        if (hyp(tx - p.x, tz - p.z) < 0.4 + p.maxSpeed * time) break;
+      }
+      time = Math.max(0.1, time);
+    }
+    const foe = wallRun.foe >= 0 ? players[wallRun.foe] : null;
+    if (foe !== null) {
+      const ax = wallRun.alongX;
+      const az = wallRun.alongZ;
+      const on = (foe.x - p.x) * ax + (foe.z - p.z) * az;
+      if (on > -0.1 && on < 2.5 && (tx - p.x) * ax + (tz - p.z) * az > on) {
+        // They are in the way: round them, between them and the wall only when they have left it open.
+        const inX = ax !== 0 ? 0 : wallRun.x > 0 ? -1 : 1;
+        const inZ = ax !== 0 ? (wallRun.z > 0 ? -1 : 1) : 0;
+        const aside = (foe.x - p.x) * inX + (foe.z - p.z) * inZ;
+        const way = aside > 0.5 ? -1 : 1;
+        if (Math.abs(aside) < T.WALL_WIDE) {
+          tx = foe.x + inX * way * T.WALL_WIDE + ax * 0.2;
+          tz = foe.z + inZ * way * T.WALL_WIDE + az * 0.2;
+        }
+      }
+    }
+    const dx = tx - p.x;
+    const dz = tz - p.z;
+    const d = hyp(dx, dz);
+    if (d < 0.05) return false;
+    steer.x = dx / d;
+    steer.z = dz / d;
+    // In time for the ball, and flat out past an opponent.
+    steer.pace = foe !== null ? 1 : clamp(d / time / p.maxSpeed, 0.35, 1);
+    if (len > 0.5 && (mx * steer.x + mz * steer.z) / len < 0.2 && (mx * wallRun.stickX + mz * wallRun.stickZ) / len < 0.85) {
+      wallRun.by = -1;
+      return false;
+    }
+    return true;
   }
 
   function doPass(p: SimPlayer, targetId: string | null, style: 'ground' | 'through' | 'lob' = 'ground'): void {
@@ -1195,6 +1527,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     const reach = hyp(ball.x - o.x, ball.z - o.z) - T.DRIBBLE_DIST;
     chance += clamp(reach / 0.6, 0, 1) * T.TACKLE_LOOSE_BONUS;
     if (o.lock > 0 || o.activeSkill === 'powershot') chance += T.TACKLE_BUSY_BONUS;
+    chance += stanceOdds(o, ball, p.x, p.z);
     if (o.activeSkill === 'lanechange' || o.activeSkill === 'dragback' || o.activeSkill === 'feint') chance *= T.DODGE_TACKLE_MULT;
     chance = clamp(chance, T.TACKLE_MIN, T.TACKLE_MAX);
 
@@ -1420,7 +1753,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
   }
 
   /** The way round a nutmegged defender and on to the ball. Writes into `steer`; false = the stick decides. */
-  const steer = { x: 0.5, z: 0.5 };
+  const steer = { x: 0.5, z: 0.5, pace: 0.5 };
   function steerNutmeg(p: SimPlayer, mx: number, mz: number, len: number): boolean {
     const q = players[p.megVictim];
     const f = hyp(ball.vx, ball.vz);
@@ -1468,6 +1801,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     } else {
       p.skillCooldown = SKILLS[id].cooldown;
     }
+    leaveStance(p, it);
     p.skillSide = side;
     stats.team[p.team].skills++;
     if (id === 'nutmeg') {
@@ -1577,15 +1911,76 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     return true;
   }
 
+  /* ---------------- street stance ---------------- */
+
+  /** Turn to the nearest opponent, and stay with that one unless somebody else is clearly nearer. */
+  function watchNearest(p: SimPlayer): void {
+    let best = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < n; i++) {
+      const q = players[i];
+      if (q.team === p.team) continue;
+      const d = hyp(q.x - p.x, q.z - p.z) - (i === p.stanceFoe ? T.STANCE_KEEP : 0);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    p.stanceFoe = best;
+  }
+
+  /** Heading of the body in the stance, with the ball under that foot (+1 right, -1 left). */
+  function stanceYaw(p: SimPlayer, foot: number): number {
+    const q = p.stanceFoe >= 0 ? players[p.stanceFoe] : null;
+    return q !== null ? Math.atan2(q.x - p.x, q.z - p.z) - foot * T.STANCE_TURN : p.facing;
+  }
+
+  /** Start, keep up or end the stance, as the player asks and as the moment allows. */
+  function holdStance(p: SimPlayer, it: PlayerIntent): void {
+    const on = it.stance === true && p.hasBall && p.stun <= 0 && p.lock <= 0 && p.activeSkill === null;
+    if (!on) {
+      p.stance = false;
+      if (p.stanceUsed > 0) p.stanceUsed = Math.max(0, p.stanceUsed - dt * T.STANCE_RECOVER);
+    } else {
+      if (!p.stance) p.stanceFoe = -1;
+      watchNearest(p);
+      if (!p.stance) {
+        p.stance = true;
+        // The foot that needs the smaller turn. Coming straight at them either will do: then the chest goes to the near touchline.
+        const right = stanceYaw(p, 1);
+        const left = stanceYaw(p, -1);
+        const turnR = 1 - Math.cos(right - p.facing) - 0.3 * Math.cos(right);
+        const turnL = 1 - Math.cos(left - p.facing) - 0.3 * Math.cos(left);
+        p.stanceFoot = turnR <= turnL ? 1 : -1;
+        emit('stance', p.index, p.stanceFoe, p.team, 0);
+      }
+      p.stanceUsed = Math.min(T.STANCE_WORN, p.stanceUsed + dt);
+    }
+    p.shield = clamp((T.STANCE_WORN - p.stanceUsed) / (T.STANCE_WORN - T.STANCE_FRESH), 0, 1);
+  }
+
+  /** An action out of the stance starts from the front: the way the stick points, or square to the opponent. */
+  function leaveStance(p: SimPlayer, it: PlayerIntent): void {
+    if (!p.stance) return;
+    p.stance = false;
+    const q = p.stanceFoe >= 0 ? players[p.stanceFoe] : null;
+    if (hyp(it.moveX, it.moveZ) > 0.25) p.facing = Math.atan2(it.moveX, it.moveZ);
+    else if (q !== null) p.facing = Math.atan2(q.x - p.x, q.z - p.z);
+  }
+
   function applyAction(p: SimPlayer, a: PlayerAction, it: PlayerIntent): boolean {
     if (p.stun > 0 || p.lock > 0) return false;
     switch (a.type) {
       case 'pass':
         if (!p.hasBall) return false;
-        doPass(p, a.targetId, a.style);
+        leaveStance(p, it);
+        if (a.style === 'wall') {
+          if (!doWallPass(p, it)) doPass(p, a.targetId);
+        } else doPass(p, a.targetId, a.style);
         return true;
       case 'shoot':
         if (!p.hasBall) return false;
+        leaveStance(p, it);
         if (a.chip) doChip(p, a.aimZ);
         else doShoot(p, a.power, a.aimZ);
         return true;
@@ -1720,6 +2115,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       }
     }
 
+    holdStance(p, it);
     let sprinting = false;
     p.planting = false;
     if (p.exitPush > 0) p.exitPush = Math.max(0, p.exitPush - dt);
@@ -1766,7 +2162,18 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       approach(p, steer.x * sp, steer.z * sp, (ease === Infinity ? 1 : 0.6) * T.SKILL_ACCEL * dt);
       p.facing = turnToward(p.facing, Math.atan2(steer.x, steer.z), T.TURN_RATE * dt);
       sprinting = true;
+    } else if (p.stance) {
+      // The sole rolls the ball where the stick points, the body creeps along and stays turned to the opponent.
+      const fast = p.vx * p.vx + p.vz * p.vz > T.STANCE_SPEED * T.STANCE_SPEED * 1.2;
+      approach(p, mx * T.STANCE_SPEED, mz * T.STANCE_SPEED, (fast ? T.BRAKE * T.PUSH_WITH_BALL : T.STANCE_ACCEL) * dt);
+      p.facing = turnToward(p.facing, stanceYaw(p, p.stanceFoot), T.STANCE_TURN_RATE * dt);
     } else {
+      const meeting = wallRun.by === p.index && steerWall(p, mx, mz, len);
+      if (meeting) {
+        mx = steer.x * steer.pace;
+        mz = steer.z * steer.pace;
+        len = steer.pace;
+      }
       if (p.activeSkill === 'stepover' && p.skillSide !== 0 && p.skillTime > T.STEPOVER_TIME - T.STEPOVER_STEER) {
         // The side was part of the pattern: leave that way before the stick takes over again.
         mx = p.lungeDX;
@@ -1788,7 +2195,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       if (p.hasBall) top *= lerp(T.DRIBBLE_SPEED_MIN, T.DRIBBLE_SPEED_MAX, a01(p.attrs.dribbling));
       if (p.activeSkill === 'stepover') top = p.sprintSpeed * T.STEPOVER_BURST;
       else if (p.activeSkill === 'powershot') top *= T.POWERSHOT_MOVE;
-      else if (p.lock > 0) top *= T.LOCK_MOVE;
+      else if (p.lock > 0 && !meeting) top *= T.LOCK_MOVE;
 
       // The burst of a step-over and the way out of a spin push harder than a run does.
       const forced = p.exitPush > 0 ? T.ROULETTE_EXIT_ACCEL : p.activeSkill === 'stepover' || p.activeSkill === 'powershot' ? T.ACCEL_WITH_BALL : 0;
@@ -1908,8 +2315,15 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       const u = o.dribblePhase;
       dist += loose * 6 * u * (1 - u) * (1 - u);
     }
-    const tx = o.x + Math.sin(o.facing) * dist;
-    const tz = o.z + Math.cos(o.facing) * dist;
+    let tx = o.x + Math.sin(o.facing) * dist;
+    let tz = o.z + Math.cos(o.facing) * dist;
+    if (o.stance) {
+      // Under the sole, on the side away from the opponent. Right of the facing (x, z) is (-z, x).
+      const aside = o.stanceFoot * T.STANCE_BALL_SIDE;
+      tx = o.x + Math.sin(o.facing) * T.STANCE_BALL_AHEAD - Math.cos(o.facing) * aside + o.vx * T.STANCE_BALL_LEAD;
+      tz = o.z + Math.cos(o.facing) * T.STANCE_BALL_AHEAD + Math.sin(o.facing) * aside + o.vz * T.STANCE_BALL_LEAD;
+      rate = T.STANCE_BALL_RATE;
+    }
     const ox = ball.x;
     const oz = ball.z;
     let bx = ox + o.vx * dt;
@@ -2349,6 +2763,9 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       p.protect = 0;
       p.activeSkill = null;
       p.skillTime = 0;
+      p.stance = false;
+      p.stanceUsed = 0;
+      p.shield = 1;
       p.sprinting = false;
       p.feeder = -1;
       p.stamina = Math.min(1, p.stamina + T.KICKOFF_STAMINA_BONUS);
@@ -2403,6 +2820,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     ball.ownerId = null;
     lastKick = KICK_NONE;
     lastKicker = -1;
+    wallRun.by = -1;
     teamTouch[0] = -1;
     teamTouch[1] = -1;
     timers.stuck = 0;
@@ -2438,6 +2856,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       if (p.stun > 0) p.stun = Math.max(0, p.stun - dt);
       p.lungeTime = 0;
       p.sprinting = false;
+      p.stance = false;
       if (p.activeSkill !== null) {
         p.activeSkill = null;
         p.skillTime = 0;
@@ -2582,6 +3001,11 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     nutmegTarget(index, moveX, moveZ, now) {
       const p = players[index];
       return p && p.hasBall ? megTarget(p, moveX, moveZ, now) : -1;
+    },
+
+    wallPassOn(index, moveX, moveZ) {
+      const p = players[index];
+      return p !== undefined && p.hasBall && solveWall(p, moveX, moveZ);
     },
 
     callForBall(index) {

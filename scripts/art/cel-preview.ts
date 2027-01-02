@@ -6,7 +6,8 @@
  * whether the bands, the rim, the skin tint, the hair band and the outline sit where they
  * should. It does NOT prove the GLSL compiles, and it has no shadows, fog or bloom.
  *
- * Usage: npx tsx scripts/art/cel-preview.ts <outDir> [day|evening|night|all] [cell px]
+ * Usage: npx tsx scripts/art/cel-preview.ts <outDir> [day|evening|night|all] [cell px] [columns] [body|face|far]
+ *   face: a close portrait. far: the light model that is used at a distance. KB_CAST=1 adds the whole cast.
  */
 import { writeFileSync } from 'node:fs';
 import { crc32, deflateSync } from 'node:zlib';
@@ -207,7 +208,7 @@ function draw(
     _p.fromBufferAttribute(pos, i);
     if (mode === 'outline' && hull) {
       const d = _q.copy(_p).applyMatrix4(mesh.matrixWorld).distanceTo(cam);
-      const grow = Math.min(Math.max(d / TUNING.outlineRef, 1), TUNING.outlineMaxScale);
+      const grow = Math.min(Math.max(d / TUNING.outlineRef, TUNING.outlineMinScale), TUNING.outlineMaxScale);
       const k = TUNING.outlineWidth * grow * hull.getW(i);
       _p.x += hull.getX(i) * k; _p.y += hull.getY(i) * k; _p.z += hull.getZ(i) * k;
     }
@@ -228,8 +229,11 @@ function draw(
   }
 
   const albedo: V3 = [1, 1, 1];
-  for (let t = 0; t < count; t += 3) {
-    const a = t * 3, b = a + 3, c = a + 6;
+  const index = geo.getIndex();
+  const corners = index ? index.count : count;
+  for (let t = 0; t < corners; t += 3) {
+    const ia = index ? index.getX(t) : t, ib = index ? index.getX(t + 1) : t + 1, ic = index ? index.getX(t + 2) : t + 2;
+    const a = ia * 3, b = ib * 3, c = ic * 3;
     const ax = sc[a], ay = sc[a + 1], bx = sc[b], by = sc[b + 1], cx = sc[c], cy = sc[c + 1];
     const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
     // Screen y points down: a front face has negative area here.
@@ -239,7 +243,7 @@ function draw(
     const inv = 1 / area;
     const minX = Math.max(X0, Math.floor(Math.min(ax, bx, cx))), maxX = Math.min(X0 + VW - 1, Math.ceil(Math.max(ax, bx, cx)));
     const minY = Math.max(Y0, Math.floor(Math.min(ay, by, cy))), maxY = Math.min(Y0 + VH - 1, Math.ceil(Math.max(ay, by, cy)));
-    const id = matA ? matA.getX(t) : 0;
+    const id = matA ? matA.getX(ia) : 0;
     for (let y = minY; y <= maxY; y++) {
       for (let x = minX; x <= maxX; x++) {
         const px = x + 0.5, py = y + 0.5;
@@ -251,7 +255,7 @@ function draw(
         const i = y * cv.W + x;
         if (z >= cv.depth[i]) continue;
         cv.depth[i] = z;
-        for (let k = 0; k < 3; k++) albedo[k] = col ? w0 * col.getComponent(t, k) + w1 * col.getComponent(t + 1, k) + w2 * col.getComponent(t + 2, k) : 0.5;
+        for (let k = 0; k < 3; k++) albedo[k] = col ? w0 * col.getComponent(ia, k) + w1 * col.getComponent(ib, k) + w2 * col.getComponent(ic, k) : 0.5;
         if (mode === 'outline') {
           _px[0] = ink.r + albedo[0] * TUNING.inkTint; _px[1] = ink.g + albedo[1] * TUNING.inkTint; _px[2] = ink.b + albedo[2] * TUNING.inkTint;
         } else {
@@ -299,6 +303,7 @@ const which = process.argv[3] ?? 'all';
 const cell = Number(process.argv[4] ?? 260);
 /** Optional: which columns to draw, e.g. 0,2,7 (7 = the balls). */
 const pick = process.argv[5] ? process.argv[5].split(',').map(Number) : null;
+const view = process.argv[6] ?? 'body';
 const SS = 2;
 
 const CHAR: Local = { shadow: 1, rim: 1, light: 1, glow: [0, 0, 0], glowRim: 0 };
@@ -343,7 +348,14 @@ function sheet(preset: SkyPreset, yaw: number, camPos: V3, lookY: number, fov: n
       const rig = createCharacterRig(looks[which], { quality: 'high' });
       rig.root.rotation.y = yaw;
       scene.add(rig.root);
-      if (which % 3 === 1) rig.setState('run');
+      if (view === 'body' && which % 3 === 1) rig.setState('run');
+      // The renderer would call this: it tells the rig how near the camera is.
+      const near = camera.clone();
+      near.matrixWorld.copy(camera.matrixWorld);
+      if (view === 'far') near.matrixWorld.elements[14] += 60;
+      rig.root.updateMatrixWorld(true);
+      const shown = rig.root.getObjectByName('character-body') as THREE.SkinnedMesh;
+      (shown.onBeforeRender as unknown as (r: null, s: null, c: THREE.Camera) => void)(null, null, near);
       for (let k = 0; k < 12; k++) rig.update(0.016);
       scene.updateMatrixWorld(true);
       const body = rig.root.getObjectByName('character-body') as THREE.SkinnedMesh;
@@ -380,6 +392,10 @@ function sheet(preset: SkyPreset, yaw: number, camPos: V3, lookY: number, fov: n
 for (const preset of ['day', 'evening', 'night'] as const) {
   if (which !== 'all' && which !== preset) continue;
   // Three-quarter front at creator distance, then from behind and above, looking toward the light.
+  if (view === 'face') {
+    sheet(preset, 0.45, [0, 1.6, 2.6], 1.56, 17, `cel_${preset}_face.png`);
+    continue;
+  }
   sheet(preset, 0.5, [0, 1.25, 5.4], 0.92, 22, `cel_${preset}_front.png`);
   sheet(preset, 2.6, [0, 2.4, 5.4], 0.92, 22, `cel_${preset}_back.png`);
 }

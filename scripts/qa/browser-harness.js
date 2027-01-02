@@ -12,6 +12,8 @@
  * the stepped clock once the browser has delivered the last real frame.
  */
 Storage.prototype.setItem = function () {};
+Storage.prototype.removeItem = function () {};
+Storage.prototype.clear = function () {};
 
 const errs = [];
 for (const k of ['error', 'warn']) {

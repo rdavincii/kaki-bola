@@ -55,6 +55,10 @@ export interface MPlayer {
   skillCooldown: number;
   /** Skill in progress, if any. A player with an active dribble skill cannot be tackled. */
   activeSkill: MoveId | null;
+  /** Street stance: low and side-on to the nearest opponent, one sole on the ball, rolling it slowly. */
+  stance: boolean;
+  /** What the stance still protects the ball, 1 fresh to 0 worn out. It recovers slowly outside the stance. */
+  shield: number;
 
   /** Top speeds in m/s, derived from pace. */
   readonly maxSpeed: number;
@@ -107,8 +111,9 @@ export type PlayerAction =
   /**
    * Pass to a teammate, or along the facing direction when targetId is null. Style: 'ground'
    * (default) to the feet, 'through' into the space ahead of them, 'lob' over the defence.
+   * 'wall' is a one-two with the wall the stick points at; where that is not on, a 'ground' pass.
    */
-  | { type: 'pass'; targetId: string | null; style?: 'ground' | 'through' | 'lob' }
+  | { type: 'pass'; targetId: string | null; style?: 'ground' | 'through' | 'lob' | 'wall' }
   /**
    * power 0..1. aimZ is the target z on the goal line (within +/- goalHalfWidth to be on target).
    * chip: float it over whoever is in the way; power is ignored.
@@ -127,6 +132,8 @@ export interface PlayerIntent {
   moveX: number;
   moveZ: number;
   sprint: boolean;
+  /** Hold the street stance (with the ball). The movement then rolls the ball. Missing = no. */
+  stance?: boolean;
   /** Edge-triggered request for this tick, or null. The sim ignores impossible actions. */
   action: PlayerAction | null;
 }

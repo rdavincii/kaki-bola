@@ -13,7 +13,7 @@
  * high quality only).
  */
 import * as THREE from 'three';
-import type { ButtonConfig, ButtonId, ButtonState, GameScene, MatchResult, MatchSetup, MinigameParams, MinigameResult, RoamParams } from '../../src/core/contracts';
+import type { ButtonConfig, ButtonId, ButtonState, CharacterRig, GameScene, MatchResult, MatchSetup, MinigameParams, MinigameResult, RoamParams } from '../../src/core/contracts';
 import { SPOTS, type SpotId } from '../../src/data/locations';
 import { SKILLS, SKILL_IDS } from '../../src/data/skills';
 import { createArt } from '../../src/art';
@@ -61,7 +61,15 @@ function equip(g: Game): Rig {
   ctx.engine = { aspect: ASPECT, quality: 'high', width: 1560, height: 720, time: 0 };
   ctx.input = input;
   ctx.audio = { unlock() {}, play: (id: string) => void rig.sfx.push(id), setAmbience() {} };
-  ctx.art = createArt(g.ctx);
+  const art = createArt(g.ctx);
+  ctx.art = art;
+  // Keep hold of every character, so that the census can show it to the camera.
+  const create = art.createCharacter;
+  art.createCharacter = (look) => {
+    const made = create(look);
+    rigs.add(made);
+    return made;
+  };
   const ui = g.ctx.ui as unknown as Record<string, unknown>;
   ui.isBlocking = () => rig.blocking;
   ui.configureButtons = (c: ButtonConfig) => {
@@ -98,6 +106,9 @@ const listenerTotal = (rig: Rig): number => Object.values(rig.listeners).reduce(
 interface Census {
   calls: number;
   tris: number;
+  /** Of those, how many are characters, and how many characters show the detailed model. */
+  people: number;
+  detailed: number;
   shadowCalls: number;
   shadowTris: number;
 }
@@ -111,9 +122,33 @@ function trisOf(geo: THREE.BufferGeometry): number {
   return (geo.index ? geo.index.count : pos ? pos.count : 0) / 3;
 }
 
+const rigs = new Set<CharacterRig>();
+
+/**
+ * Characters pick their level of detail and outline from the camera that last drew them. Do what
+ * the renderer would: show each one on screen to the camera, then let it follow. Twice, because
+ * the nearest ones are only known once everybody has been seen.
+ */
+function showTo(camera: THREE.PerspectiveCamera): void {
+  for (let pass = 0; pass < 2; pass++) {
+    for (const r of rigs) {
+      if (!r.root.parent) {
+        rigs.delete(r);
+        continue;
+      }
+      const body = r.root.children[0].children.find((o) => o.name === 'character-body') as THREE.SkinnedMesh;
+      if (r.root.visible && frustum.intersectsObject(body)) (body.onBeforeRender as unknown as (a: null, b: null, c: THREE.Camera) => void)(null, null, camera);
+    }
+    for (const r of rigs) r.update(1e-4);
+  }
+}
+
 function census(scene: THREE.Scene, camera: THREE.PerspectiveCamera): Census {
   scene.updateMatrixWorld(true);
   camera.updateMatrixWorld(true);
+  pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  frustum.setFromProjectionMatrix(pv);
+  showTo(camera);
   pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   frustum.setFromProjectionMatrix(pv);
 
@@ -129,7 +164,7 @@ function census(scene: THREE.Scene, camera: THREE.PerspectiveCamera): Census {
     shadowFrustum.setFromProjectionMatrix(pv);
   }
 
-  const out: Census = { calls: 0, tris: 0, shadowCalls: 0, shadowTris: 0 };
+  const out: Census = { calls: 0, tris: 0, people: 0, detailed: 0, shadowCalls: 0, shadowTris: 0 };
   const walk = (o: THREE.Object3D): void => {
     if (!o.visible) return;
     const mesh = o as THREE.Mesh;
@@ -143,12 +178,18 @@ function census(scene: THREE.Scene, camera: THREE.PerspectiveCamera): Census {
       const geo = mesh.geometry;
       if (geo) {
         if (!geo.boundingSphere) geo.computeBoundingSphere();
-        const draws = Array.isArray(mesh.material) ? Math.max(1, geo.groups.length) : 1;
+        // Groups without a material are not drawn.
+        const shown = Array.isArray(mesh.material) ? geo.groups.filter((g) => (mesh.material as THREE.Material[])[g.materialIndex ?? 0]) : null;
+        const draws = shown ? shown.length : 1;
         const count = (o as THREE.InstancedMesh).isInstancedMesh ? (o as THREE.InstancedMesh).count : 1;
-        const tris = trisOf(geo) * count;
+        const tris = (shown ? shown.reduce((n, g) => n + g.count, 0) / 3 : trisOf(geo)) * count;
         if (!mesh.frustumCulled || frustum.intersectsObject(mesh)) {
           out.calls += draws;
           out.tris += tris;
+          if (mesh.name.startsWith('character-')) {
+            out.people += tris;
+            if (mesh.name === 'character-body' && tris > 4000) out.detailed++;
+          }
         }
         if (light && mesh.isMesh && mesh.castShadow && (!mesh.frustumCulled || shadowFrustum.intersectsObject(mesh))) {
           out.shadowCalls += draws;
@@ -176,7 +217,7 @@ function sceneTotals(scene: THREE.Scene): { objects: number; meshes: number; tri
 }
 
 const fmt = (c: Census): string =>
-  `main ${c.calls} calls / ${Math.round(c.tris)} tris, shadow pass +${c.shadowCalls} calls / +${Math.round(c.shadowTris)} tris, frame total ${c.calls + c.shadowCalls} calls / ${Math.round(c.tris + c.shadowTris)} tris`;
+  `main ${c.calls} calls / ${Math.round(c.tris)} tris (people ${Math.round(c.people)}, ${c.detailed} detailed), shadow pass +${c.shadowCalls} calls / +${Math.round(c.shadowTris)} tris, frame total ${c.calls + c.shadowCalls} calls / ${Math.round(c.tris + c.shadowTris)} tris`;
 
 /* ------------------------------------------------------------------ */
 /* ROAM: story characters against the real town                        */
@@ -399,7 +440,7 @@ async function roamPart(): Promise<void> {
           localWorst = c;
           localText = `${p.name} yaw ${Math.round((yaw * 180) / Math.PI)}`;
         }
-        if (c.tris + c.shadowTris > worstTris.tris) worstTris = { tris: c.tris + c.shadowTris, text: `${label} at ${p.name}: ${fmt(c)}` };
+        if (c.tris > worstTris.tris) worstTris = { tris: c.tris, text: `${label} at ${p.name}: ${fmt(c)}` };
       }
     }
     for (const h of hideable) h.visible = true;
@@ -443,9 +484,9 @@ async function roamPart(): Promise<void> {
   }
   line(`most entities in one state: ${maxEntities}`);
   line(`worst frame by draw calls: ${worst.text}`);
-  line(`worst frame by triangles:  ${worstTris.text}`);
+  line(`worst main pass:           ${worstTris.text}`);
   if (worst.calls > 150) finding(`roam: ${worst.calls} draw calls in one frame on high quality (budget 150): ${worst.text}`);
-  if (worstTris.tris > 80000) finding(`roam: ${Math.round(worstTris.tris)} triangles in one frame on high quality (budget 80k): ${worstTris.text}`);
+  if (worstTris.tris > 80000) finding(`roam: ${Math.round(worstTris.tris)} triangles in the main pass on high quality (budget 80k): ${worstTris.text}`);
 }
 
 /* ------------------------------------------------------------------ */

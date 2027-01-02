@@ -22,6 +22,8 @@ export const GAIT = {
   CYCLE_MAX: 3.1,
   /** Steps are this much shorter with the ball at the feet. */
   CYCLE_BALL: 0.85,
+  /** ...and much shorter in the street stance, where one foot does all the walking. */
+  CYCLE_CREEP: 0.62,
   /** Never fewer cycles per second than this while moving. */
   CADENCE_MIN: 1.2,
   /** How far the body travels over a planted foot; it sets how long a foot stays down. */
@@ -138,6 +140,8 @@ export class Stride {
   touch = -1;
   /** With the ball: shorter steps. 0..1. */
   ball = 0;
+  /** Street stance: one foot is on the ball, the other takes small steps alone. 0..1. */
+  creep = 0;
   /** Braking hard to turn round: bring the next foot down in front at once. */
   planting = false;
   /** Distance between hip and the line of travel when standing. */
@@ -266,7 +270,7 @@ export class Stride {
     this.moving = v > (wasMoving ? GAIT.MOVE_OFF : GAIT.MOVE_ON);
 
     /* ---- the stride ---- */
-    const len = clamp(GAIT.CYCLE_BASE + GAIT.CYCLE_PER_SPEED * v, GAIT.CYCLE_MIN, GAIT.CYCLE_MAX) * (1 - (1 - GAIT.CYCLE_BALL) * this.ball);
+    const len = clamp(GAIT.CYCLE_BASE + GAIT.CYCLE_PER_SPEED * v, GAIT.CYCLE_MIN, GAIT.CYCLE_MAX) * (1 - (1 - GAIT.CYCLE_BALL) * this.ball) * (1 - (1 - GAIT.CYCLE_CREEP) * this.creep);
     const share = clamp(GAIT.STANCE / len, GAIT.STANCE_SHARE_MIN, GAIT.STANCE_SHARE_MAX);
     this.share = share;
     let rate = Math.max(v / len, GAIT.CADENCE_MIN);
@@ -349,7 +353,7 @@ export class Stride {
           } else if (this.planting && other.planted && other.age < f.age && f.age > 0.05) {
             this.lift(f, 0.09);
           }
-        } else if (other.planted && other.age > 0.02) {
+        } else if ((other.planted && other.age > 0.02) || (this.creep > 0.5 && other.held)) {
           if (off > GAIT.IDLE_ERR || twist > GAIT.IDLE_TWIST) this.lift(f, GAIT.IDLE_STEP);
         }
       }

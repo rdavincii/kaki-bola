@@ -9,8 +9,8 @@ import { Raster } from './raster';
 const out = process.argv[2] ?? '.';
 const names = process.argv.slice(3);
 const look = profileToLook({ name: 'P', skinTone: 0xdba670, hairStyle: 'spiky', hairColor: 0x1c1c22, kitColor: 0xe23d28, position: 'striker' });
-const STATES: AnimState[] = ['idle', 'walk', 'run', 'sprint', 'talk', 'cheer', 'sad', 'sit', 'juggle'];
-const PERIOD: Record<string, number> = { idle: 3, walk: 1 / 1.35, run: 1 / 1.95, sprint: 1 / 2.4, talk: 4, cheer: 1.12, sad: 4, sit: 4, juggle: 1.1 };
+const STATES: AnimState[] = ['idle', 'walk', 'run', 'sprint', 'stance', 'talk', 'cheer', 'sad', 'sit', 'juggle'];
+const PERIOD: Record<string, number> = { idle: 3, walk: 1 / 1.35, run: 1 / 1.95, sprint: 1 / 2.4, stance: 2, talk: 4, cheer: 1.12, sad: 4, sit: 4, juggle: 1.1 };
 const v = new THREE.Vector3();
 
 function bounds(root: THREE.Object3D): { minY: number; maxY: number; minZ: number; maxZ: number } {

@@ -12,17 +12,19 @@
  *  └─ ring
  */
 import * as THREE from 'three';
+import { BALL_RADIUS } from '../core/contracts';
 import type { AnimState, CharacterLook, CharacterRig, ClipOptions, OneShot, Quality } from '../core/contracts';
 import {
   acquireCharacterGeometry,
   lookKey,
   releaseCharacterGeometry,
   resolveLook,
+  type DetailLevel,
   type ResolvedLook,
 } from './characterGeometry';
 import { TUNING } from './cel';
 import { BLOB_MAT, BLOB_MAT_SOFT, CHAR_MAT, CHAR_OUTLINE_MAT, blobGeometry, ringGeometry, ringMaterial } from './materials';
-import { CLIP_CONTACT, CLIP_DURATION, layClip, makeClipFrame, mirrorUpper, startClip, type FootPlan, type LayerClip } from './clips';
+import { CLIP_CONTACT, CLIP_DURATION, layClip, layStance, makeClipFrame, mirrorUpper, startClip, type FootPlan, type LayerClip } from './clips';
 import { Stride, solveLegs, type Foot } from './gait';
 import {
   LEG_FOOT,
@@ -39,7 +41,7 @@ import {
   poseState,
   type Motion,
 } from './poses';
-import { BONE_COUNT, BONE_MIRROR, BONE_PARENT, BUILD_DIMS, B_HEAD, B_HIPS, restPositions, type BuildDims } from './skeleton';
+import { BONE_COUNT, BONE_MIRROR, BONE_PARENT, BUILD_DIMS, B_EYES, B_HEAD, B_HIPS, B_LIDS, LID_DROP, MODEL_BONES, Y_ANKLE, Y_EYES, Y_NECK, Z_EYES, restPositions, type BuildDims } from './skeleton';
 
 const TAU = Math.PI * 2;
 const IDENTITY = new THREE.Matrix4();
@@ -53,7 +55,7 @@ export interface QualitySource {
 
 /** States that stand or move on their feet: the legs follow the ground. */
 const onFeet = (s: AnimState): boolean => s !== 'cheer' && s !== 'sit' && s !== 'juggle';
-const isGait = (s: AnimState): boolean => s === 'idle' || s === 'walk' || s === 'run' || s === 'sprint';
+const isGait = (s: AnimState): boolean => s === 'idle' || s === 'walk' || s === 'run' || s === 'sprint' || s === 'stance';
 
 /** First and one past the last leg channel. */
 const LEGS_FROM = LEG_THIGH[0];
@@ -73,6 +75,17 @@ const LEAN = {
 } as const;
 /** Standing on the ball this long, the sole goes on top of it. */
 const REST_AFTER = 0.35;
+/** The street stance comes in and goes out at these rates, 1/s. */
+const STANCE_IN = 6;
+const STANCE_OUT = 8;
+
+/** One material for group 0 and none for group 1: see dressModel. */
+const OUTLINE_ONLY = [CHAR_OUTLINE_MAT];
+
+/** Seconds between two blinks, and how long one takes. */
+const BLINK_MIN = 1.8;
+const BLINK_MAX = 5.5;
+const BLINK_TIME = 0.16;
 
 const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
 
@@ -80,6 +93,9 @@ const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? 
 function stateBlend(from: AnimState, to: AnimState): number {
   return to === 'sit' || from === 'sit' ? 0.32 : 0.22;
 }
+
+/** Every character there is, so that they can settle who gets the detailed model. */
+const alive: Rig[] = [];
 
 class Rig implements CharacterRig {
   readonly root = new THREE.Group();
@@ -92,6 +108,11 @@ class Rig implements CharacterRig {
   private readonly outline: THREE.SkinnedMesh;
   /** Close enough to the camera that last drew it for the outline to show. */
   private near = true;
+  /** Level of detail on show. */
+  private detail: DetailLevel = 1;
+  /** Distance to the camera that last drew it, metres through the 58 degree lens, and updates since. */
+  private away = Infinity;
+  private unseen = 0;
   private readonly shadow: THREE.Mesh;
   private readonly ring: THREE.Mesh;
 
@@ -105,7 +126,10 @@ class Rig implements CharacterRig {
 
   private look: ResolvedLook;
   private dims: BuildDims;
-  private geoKey = '';
+  /** Cache key of the geometry of each level of detail, once it has been needed. */
+  private readonly geoKeys: [string, string] = ['', ''];
+  private readonly geometries: [THREE.BufferGeometry | null, THREE.BufferGeometry | null] = [null, null];
+  private blinkIn = 1 + Math.random() * 3;
 
   private state: AnimState = 'idle';
   private stateTime = 0;
@@ -127,6 +151,11 @@ class Rig implements CharacterRig {
   /** Sole on the ball while standing with it, 0..1. */
   private rest = 0;
   private restTime = 0;
+  /** Street stance, 0..1, the side of the ball in it (1 right, -1 left), and where the sole is. */
+  private stance = 0;
+  private stanceSide = 1;
+  private stanceX = -0.2;
+  private stanceZ = 0.26;
   /** The blend covers the legs too (to or from a pose that is not on its feet). */
   private blendLegs = false;
   private readonly seed = Math.random() * 40;
@@ -144,20 +173,21 @@ class Rig implements CharacterRig {
     this.look = resolveLook(look);
     this.dims = BUILD_DIMS[this.look.build];
     this.root.name = 'character';
+    alive.push(this);
 
-    for (let i = 0; i < BONE_COUNT; i++) {
+    for (let i = 0; i < MODEL_BONES.length; i++) {
       const bone = new THREE.Bone();
+      bone.name = MODEL_BONES[i];
       this.bones.push(bone);
       this.boneInverses.push(new THREE.Matrix4());
-      const parent = BONE_PARENT[i];
+      const parent = i < BONE_COUNT ? BONE_PARENT[i] : B_HEAD;
       if (parent >= 0) this.bones[parent].add(bone);
     }
     this.body.add(this.bones[B_HIPS]);
     this.skeleton = new THREE.Skeleton(this.bones, this.boneInverses);
 
-    const acquired = acquireCharacterGeometry(this.look);
-    this.geoKey = acquired.key;
-    this.mesh = new THREE.SkinnedMesh(acquired.geometry, CHAR_MAT);
+    const geometry = this.geometryFor(this.detail);
+    this.mesh = new THREE.SkinnedMesh(geometry, CHAR_MAT);
     this.mesh.name = 'character-body';
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = TUNING.receiveShadow;
@@ -166,7 +196,7 @@ class Rig implements CharacterRig {
     this.body.add(this.mesh);
     this.mesh.bind(this.skeleton, IDENTITY);
 
-    this.outline = new THREE.SkinnedMesh(acquired.geometry, CHAR_OUTLINE_MAT);
+    this.outline = new THREE.SkinnedMesh(geometry, OUTLINE_ONLY);
     this.outline.name = 'character-outline';
     this.outline.castShadow = false;
     this.outline.receiveShadow = false;
@@ -175,15 +205,18 @@ class Rig implements CharacterRig {
     this.body.add(this.outline);
     this.outline.bind(this.skeleton, IDENTITY);
     // The body is drawn with the camera in hand: note how far away it is, so that a distant
-    // character can drop its outline (and the draw call) from the next frame on.
+    // character can drop its outline (and the draw call) and its detail from the next frame on.
     const mesh = this.mesh;
     mesh.onBeforeRender = (_renderer, _scene, camera): void => {
       const c = camera.matrixWorld.elements;
       const m = mesh.matrixWorld.elements;
       const dx = c[12] - m[12], dy = c[13] - m[13], dz = c[14] - m[14];
       // elements[5] is 1 / tan(fov / 2): 1.804 for the 58 degree lens outlineFar is given for.
-      const far = (TUNING.outlineFar * camera.projectionMatrix.elements[5]) / 1.804;
-      this.near = dx * dx + dy * dy + dz * dz < far * far;
+      const lens = camera.projectionMatrix.elements[5] / 1.804;
+      const d2 = (dx * dx + dy * dy + dz * dz) / (lens * lens);
+      this.near = d2 < TUNING.outlineFar * TUNING.outlineFar;
+      this.away = Math.sqrt(d2) - (this.detail === 0 ? TUNING.detailHold : 0);
+      this.unseen = 0;
     };
     this.root.add(this.body);
 
@@ -266,6 +299,8 @@ class Rig implements CharacterRig {
   update(dt: number): void {
     if (this.disposed) return;
     this.stateTime += dt;
+    this.blink(dt);
+    this.pickDetail();
 
     if (this.oneShot !== null) {
       this.oneShotTime += dt;
@@ -299,8 +334,9 @@ class Rig implements CharacterRig {
       const yaw = this.root.rotation.y;
       this.readMotion(dt, yaw);
       poseState(this.state, live, t, this.motion);
+      this.holdStance(dt, t);
       if (shot !== null) this.layShot(shot as LayerClip, yaw);
-      if (legs) this.restFoot(dt, shot === null, yaw);
+      if (legs) this.restFoot(dt, shot === null && this.stance === 0, yaw);
       const scale = this.look.scale;
       const p = this.root.position;
       this.stride.update(dt, p.x / scale, p.z / scale, yaw + live[POSE_SPIN], this.motion.hipTurn);
@@ -354,7 +390,8 @@ class Rig implements CharacterRig {
     let way = g.speed > 0.3 ? Math.atan2(g.across, g.forward) : 0;
     if (way > 1.9) way -= Math.PI;
     else if (way < -1.9) way += Math.PI;
-    const turn = clamp(way, -LEAN.HIP_TURN, LEAN.HIP_TURN) * Math.min(1, g.speed / 1.5);
+    // In the street stance they stay square to the opponent.
+    const turn = clamp(way, -LEAN.HIP_TURN, LEAN.HIP_TURN) * Math.min(1, g.speed / 1.5) * (1 - this.stance);
     m.hipTurn += (turn - m.hipTurn) * (1 - Math.exp(-12 * dt));
 
     m.ball += (this.ballWeight - m.ball) * (1 - Math.exp(-12 * dt));
@@ -412,6 +449,34 @@ class Rig implements CharacterRig {
     f.opitch = p.pitch;
   }
 
+  /** Street stance: low and side-on, the sole of the foot on the ball's side on top of it. */
+  private holdStance(dt: number, t: number): void {
+    const g = this.stride;
+    const on = this.state === 'stance';
+    if (on && this.stance === 0) this.stanceSide = this.clip.ballX > 0 ? -1 : 1;
+    this.stance = clamp(this.stance + (on ? dt * STANCE_IN : -dt * STANCE_OUT), 0, 1);
+    g.creep = this.stance;
+    if (this.stance === 0) return;
+    const w = this.stance * this.stance * (3 - 2 * this.stance);
+    const c = this.clip;
+    if (this.ballWeight > 0.5) {
+      // The ball goes to its side as the body turns: until it is there the foot can still change.
+      if (on && this.stance < 0.4 && Math.abs(c.ballX) > 0.04) this.stanceSide = c.ballX > 0 ? -1 : 1;
+      this.stanceX = c.ballX;
+      this.stanceZ = c.ballZ - 0.05;
+    }
+    const live = this.live;
+    if (this.stanceSide < 0) mirrorUpper(live);
+    layStance(live, w, g.hipX, Math.min(1, g.speed), t);
+    if (this.stanceSide < 0) mirrorUpper(live);
+    const f = g.feet[this.stanceSide > 0 ? 1 : 0];
+    f.ow = w;
+    f.ox = this.stanceX;
+    f.oy = (2 * BALL_RADIUS) / this.look.scale + Y_ANKLE;
+    f.oz = this.stanceZ;
+    f.opitch = 0.1;
+  }
+
   /** Standing still with the ball: put the right sole on it. */
   private restFoot(dt: number, free: boolean, _yaw: number): void {
     const g = this.stride;
@@ -427,7 +492,7 @@ class Rig implements CharacterRig {
     const w = this.rest * this.rest * (3 - 2 * this.rest);
     f.ow = w;
     f.ox = c.ballX - 0.02;
-    f.oy = 0.43;
+    f.oy = (2 * BALL_RADIUS) / this.look.scale + Y_ANKLE;
     f.oz = Math.min(0.5, c.ballZ) - 0.05;
     f.opitch = 0.12;
     this.live[POSE_PY] -= 0.02 * w;
@@ -446,15 +511,15 @@ class Rig implements CharacterRig {
   setLook(look: CharacterLook): void {
     if (this.disposed) return;
     const next = resolveLook(look);
-    const key = lookKey(next);
-    if (key !== this.geoKey) {
-      const acquired = acquireCharacterGeometry(next);
-      releaseCharacterGeometry(this.geoKey);
-      this.geoKey = acquired.key;
-      this.mesh.geometry = acquired.geometry;
-      this.outline.geometry = acquired.geometry;
-    }
+    const same = lookKey(next) === lookKey(this.look);
+    const was = [...this.geoKeys];
     this.look = next;
+    if (!same) {
+      this.geometries[0] = this.geometries[1] = null;
+      this.geoKeys[0] = this.geoKeys[1] = '';
+      this.show(this.detail);
+      for (const key of was) if (key) releaseCharacterGeometry(key);
+    }
     this.dims = BUILD_DIMS[next.build];
     this.applyProportions();
     this.applyPose();
@@ -463,11 +528,55 @@ class Rig implements CharacterRig {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    alive.splice(alive.indexOf(this), 1);
     this.oneShot = null;
     this.onDone = null;
     this.root.removeFromParent();
-    releaseCharacterGeometry(this.geoKey);
+    for (const key of this.geoKeys) if (key) releaseCharacterGeometry(key);
     this.skeleton.dispose();
+  }
+
+  /** The geometry of a level of detail, built the first time it is needed. */
+  private geometryFor(level: DetailLevel): THREE.BufferGeometry {
+    let g = this.geometries[level];
+    if (!g) {
+      const acquired = acquireCharacterGeometry(this.look, level);
+      g = this.geometries[level] = acquired.geometry;
+      this.geoKeys[level] = acquired.key;
+    }
+    return g;
+  }
+
+  private show(level: DetailLevel): void {
+    this.detail = level;
+    this.mesh.geometry = this.outline.geometry = this.geometryFor(level);
+  }
+
+  /** The detailed model goes to the characters nearest to the camera. Out of view nothing changes. */
+  private pickDetail(): void {
+    if (this.unseen++ > 0) {
+      this.away = Infinity;
+      return;
+    }
+    const low = this.quality !== null && this.quality.quality === 'low';
+    const crowd = alive.length > TUNING.crowd;
+    let want: DetailLevel = this.away < (low ? TUNING.detailFarLow : crowd ? TUNING.detailFarInCrowd : TUNING.detailFar) ? 0 : 1;
+    if (want === 0) {
+      let nearer = 0;
+      for (const r of alive) if (r.away < this.away) nearer++;
+      if (nearer >= (crowd ? TUNING.detailMostInCrowd : TUNING.detailMost)) want = 1;
+    }
+    if (want !== this.detail) this.show(want);
+  }
+
+  /** Blink now and then, sometimes twice. */
+  private blink(dt: number): void {
+    this.blinkIn -= dt;
+    if (this.blinkIn < -BLINK_TIME) this.blinkIn = Math.random() < 0.15 ? 0.12 : BLINK_MIN + Math.random() * (BLINK_MAX - BLINK_MIN);
+    const u = this.blinkIn < 0 ? -this.blinkIn / BLINK_TIME : 0;
+    const shut = u > 0 && u < 1 ? Math.sin(Math.PI * u) : 0;
+    this.bones[B_EYES].scale.y = 1 - 0.94 * shut;
+    this.bones[B_LIDS].position.y = Y_EYES - Y_NECK - LID_DROP * shut;
   }
 
   /** Freeze the pose on screen and blend from it to whatever is live now. */
@@ -492,6 +601,10 @@ class Rig implements CharacterRig {
         this.bones[i].position.set(x, y, z);
       }
       this.boneInverses[i].makeTranslation(-x, -y, -z);
+    }
+    for (let i = BONE_COUNT; i < MODEL_BONES.length; i++) {
+      this.bones[i].position.set(0, Y_EYES - Y_NECK, Z_EYES);
+      this.boneInverses[i].makeTranslation(0, -Y_EYES, -Z_EYES);
     }
     const scale = this.look.scale;
     this.body.scale.setScalar(scale);
