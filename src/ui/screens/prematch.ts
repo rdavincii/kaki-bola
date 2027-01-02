@@ -1,8 +1,9 @@
 /**
- * Pre-match: the fixture, both teams, the starters and the control mode.
+ * Pre-match: the fixture, the rules when they are special, both teams, the starters and the control mode.
  * Ways out: Play (resolves with the choice) and Back (resolves null).
  */
 import type { ControlMode, PreMatchChoice, PreMatchInfo, TeamMember } from '../../core/contracts';
+import { RULES, rulesGoal } from '../../data/rules';
 import { POSITION_LABEL, btn, clear, clock, el, hex, overall } from '../dom';
 import type { Modal, Shell } from '../shell';
 
@@ -39,15 +40,27 @@ export function showPreMatch(
   const head = el('div', 'kb-pre__head');
   head.appendChild(el('h2', 'kb-h2', fixture.title));
   if (fixture.subtitle) head.appendChild(el('p', 'kb-pre__sub', fixture.subtitle));
-  head.appendChild(
-    el(
-      'p',
-      'kb-pre__rules',
-      `First to ${fixture.targetGoals} ${fixture.targetGoals === 1 ? 'goal' : 'goals'}. ${clock(fixture.timeLimit)} on the clock.`,
-    ),
-  );
+  const rules = RULES[fixture.rules ?? 'goals'];
+  const goal = rulesGoal(rules.id, fixture.targetGoals);
+  const time = `${clock(fixture.timeLimit)} on the clock.`;
+  const special = rules.how.length > 0;
+  head.appendChild(el('p', 'kb-pre__rules', special ? time : `${goal}. ${time}`));
 
   const body = el('div', 'kb-scroll kb-pre__body');
+
+  /* ---------------- the rules, when they are not the ordinary ones ---------------- */
+
+  if (special) {
+    const panel = el('div', 'kb-rules');
+    const aim = el('div', 'kb-rules__aim');
+    // The pickup games are named after their rules: once is enough.
+    if (rules.name !== fixture.title) aim.appendChild(el('div', 'kb-rules__name', rules.name));
+    aim.appendChild(el('div', 'kb-rules__goal', goal));
+    const how = el('ol', 'kb-rules__how');
+    for (const line of rules.how) how.appendChild(el('li', undefined, line));
+    panel.append(aim, how);
+    body.appendChild(panel);
+  }
 
   /* ---------------- the two teams ---------------- */
 

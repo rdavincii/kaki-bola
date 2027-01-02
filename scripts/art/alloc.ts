@@ -27,18 +27,37 @@ measure('baseline: float maths', 200000, () => {
 });
 const rig = art.createCharacter(look);
 rig.setRing(0xffc21a);
-const states: AnimState[] = ['idle', 'walk', 'run', 'sprint', 'stance', 'talk', 'cheer', 'sad', 'sit', 'juggle'];
+const states: AnimState[] = ['idle', 'walk', 'run', 'sprint', 'stance', 'jockey', 'keepup', 'talk', 'cheer', 'sad', 'sit', 'juggle'];
 let n = 0;
+/** Walks along and keeps a ball up, so that every layer and both feet have work. */
+const where = new Float64Array(2);
+const move = (): void => {
+  where[0] += 0.02;
+  where[1] += 0.029;
+  if (where[1] >= 1) where[1] -= 1;
+  rig.root.position.z = where[0];
+  rig.setBall(0, 0.42 + 2.9 * where[1] * (1 - where[1]), where[0] + 0.34, 1, where[1]);
+};
+measure('baseline: walk, ball', 200000, move);
 measure('rig.update, all states', 200000, () => {
+  move();
   if (n++ % 240 === 0) rig.setState(states[(n / 240) % states.length | 0]);
   rig.update(1 / 60);
 });
-const shots: OneShot[] = ['kick', 'pass', 'tackle', 'stepover', 'roulette', 'rainbow', 'lanechange', 'dragback', 'feint', 'nutmeg', 'nutmegged', 'stumble', 'celebrate', 'wave', 'fall'];
+const shots: OneShot[] = ['kick', 'pass', 'tackle', 'stepover', 'roulette', 'rainbow', 'lanechange', 'dragback', 'feint', 'nutmeg', 'nutmegged', 'stumble', 'flickup', 'airbeat', 'lobbed', 'fakeshot', 'volley', 'overhead', 'celebrate', 'wave', 'fall'];
 const done = (): void => {};
 measure('rig.update, one-shots', 200000, () => {
+  move();
   if (n++ % 120 === 0) rig.playOnce(shots[(n / 120) % shots.length | 0], done);
   rig.update(1 / 60);
 });
+for (const state of ['jockey', 'keepup'] as AnimState[]) {
+  rig.setState(state);
+  measure(`rig.update, ${state}`, 200000, () => {
+    move();
+    rig.update(1 / 60);
+  });
+}
 const ball = art.createBall();
 measure('ball.roll', 200000, () => ball.roll(0.03, 0.02));
 const marker = art.createMarker('quest');

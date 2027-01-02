@@ -355,6 +355,8 @@ const ctx: any = { engine: {}, input, events, state, audio, progression, story }
 /* The run                                                             */
 /* ------------------------------------------------------------------ */
 
+const IDS_WITH_TAG = ['pass', 'shoot', 'skill', 'sprint', 'interact'];
+
 async function run(): Promise<void> {
   const ui = createUi(ctx);
   departmentsReady = true;
@@ -509,6 +511,54 @@ async function run(): Promise<void> {
   check('sliding from Pass to Sprint passes, then runs', inputLog.slice(-3).join() === 'pass:down,pass:up,sprint:down', inputLog.slice(-3).join());
   fire(sprint, 'pointerup', { pointerId: 22 });
   check('...and lets go of Sprint', inputLog.at(-1) === 'sprint:up');
+
+  /* the swipe up on Sprint */
+  const swipes = (): number => inputLog.filter((l) => l.startsWith('sprint:swipe')).length;
+  const hold = (x: number, y: number, t: number): void => void fire(sprint, 'pointermove', { pointerId: 25, clientX: x, clientY: y, timeStamp: t });
+  check('sliding onto Sprint is not a swipe', swipes() === 0);
+  fire(sprint, 'pointerdown', { pointerId: 25, clientX: 760, clientY: 330, timeStamp: 0 });
+  for (let i = 1; i <= 40; i++) hold(760 + (i % 3), 330 - (i % 4), i * 50);
+  for (let i = 1; i <= 30; i++) hold(760, 330 - i * 2, 3000 + i * 50);
+  check('a resting or drifting thumb on Sprint is not a swipe', swipes() === 0);
+  hold(762, 330, 5000);
+  hold(790, 310, 5040);
+  hold(810, 295, 5080);
+  check('a sideways slide on Sprint is not a swipe', swipes() === 0);
+  hold(760, 335, 6000);
+  hold(761, 318, 6030);
+  hold(762, 295, 6060);
+  check('swipe up on Sprint while it stays held', swipes() === 1 && inputLog.at(-1) === 'sprint:swipe:up' && sprint.classList.contains('is-down'), inputLog.slice(-3).join());
+  hold(763, 260, 6090);
+  hold(763, 220, 6120);
+  check('one long stroke is one swipe', swipes() === 1);
+  hold(762, 300, 6200);
+  hold(762, 335, 6240);
+  hold(762, 315, 6270);
+  hold(762, 290, 6300);
+  check('back down and up again is a second one', swipes() === 2);
+  hold(762, 289, 8000);
+  hold(762, 250, 8040);
+  check('so is a stroke after a rest', swipes() === 3);
+  fire(sprint, 'pointerup', { pointerId: 25 });
+  check('...and Sprint is let go once, at the end', inputLog.at(-1) === 'sprint:up' && inputLog.at(-2) === 'sprint:swipe:up');
+  // A slide from Pass that keeps going up.
+  fire(passBtn, 'pointerdown', { pointerId: 25, clientX: 700, clientY: 350, timeStamp: 9000 });
+  fire(passBtn, 'pointermove', { pointerId: 25, clientX: 738, clientY: 335, timeStamp: 9040 });
+  hold(745, 300, 9070);
+  hold(748, 270, 9100);
+  check('a slide from Pass that goes on upward is not a swipe', inputLog.at(-1) === 'sprint:down' && swipes() === 3, inputLog.at(-1));
+  fire(sprint, 'pointercancel', { pointerId: 25 });
+
+  /* the tag on the top edge */
+  const upTag = (id: string): FakeNode => byClass('kb-up', byClass(`kb-pbtn--${id}`)[0])[0];
+  check('no tag until somebody asks', IDS_WITH_TAG.every((id) => !upTag(id).classList.contains('is-on')));
+  ui.configureButtons({ sprint: { up: { label: 'Flick up', lit: false } } });
+  check('the up tag shows on its own button', upTag('sprint').classList.contains('is-on') && upTag('sprint').textContent === 'Flick up' && !upTag('sprint').classList.contains('is-lit') && !upTag('shoot').classList.contains('is-on'));
+  ui.configureButtons({ sprint: { up: { label: 'Over', lit: true } } });
+  ui.configureButtons({ sprint: { label: 'Sprint' } });
+  check('it lights up, and other settings leave it alone', upTag('sprint').classList.contains('is-lit') && upTag('sprint').classList.contains('is-on') && upTag('sprint').textContent === 'Over');
+  ui.configureButtons({ sprint: { up: null } });
+  check('null takes it away', !upTag('sprint').classList.contains('is-on') && !upTag('sprint').classList.contains('is-lit'));
   fire(skillBtn, 'pointerdown', { pointerId: 23, clientX: 700, clientY: 260, timeStamp: 0 });
   fire(skillBtn, 'pointermove', { pointerId: 23, clientX: 700, clientY: 200, timeStamp: 40 });
   check('the skill stick reports up', stickLog.at(-1)![1] > 0.99, JSON.stringify(stickLog.at(-1)));
@@ -520,6 +570,12 @@ async function run(): Promise<void> {
   ui.configureButtons({ skill: { note: null } });
   ui.showHud('roam');
   ui.update(1 / 60);
+
+  fire(sprint, 'pointerdown', { pointerId: 25, clientX: 760, clientY: 335, timeStamp: 10000 });
+  hold(760, 300, 10030);
+  hold(760, 260, 10060);
+  check('free roam knows no swipe on Sprint', swipes() === 3 && inputLog.at(-1) === 'sprint:down');
+  fire(sprint, 'pointerup', { pointerId: 25 });
 
   /* XP and level-up toasts in roam */
   events.emit('xp:gained', { amount: 40, reason: 'Found an old football' });
@@ -549,8 +605,9 @@ async function run(): Promise<void> {
   ui.update(1 / 60);
   check('retraining goes through progression', state.profile!.position === 'playmaker');
   click(button('Skills'));
-  check('skills tab shows all nine moves', byClass('kb-skill').length === 9 && byClass('kb-skill').filter((s) => s.classList.contains('is-locked')).length === 4);
+  check('skills tab shows all twelve moves', byClass('kb-skill').length === 12 && byClass('kb-skill').filter((s) => s.classList.contains('is-locked')).length === 4);
   check('a locked skill names its teacher and level', byClass('kb-skill__lock')[0].textContent.includes('Abang Joe') || byClass('kb-skill__lock')[0].textContent.includes('Ijat'), byClass('kb-skill__lock')[0].textContent);
+  check('...and the four things that are not moves', byClass('kb-guide__buttons').length === 1 && ['Wall', 'Street stance', 'Burst', 'Shut legs'].every((w) => byClass('kb-guide__buttons')[0].textContent.includes(w)));
   click(button('Put on tap'));
   ui.update(1 / 60);
   check('choosing the tap move goes through progression', state.equippedSkill === 'roulette');
@@ -593,6 +650,23 @@ async function run(): Promise<void> {
   await settle();
   check('a duel resolves an empty lineup', duel.count === 1 && duel.value!.lineup.length === 0);
 
+  check('an ordinary match has no rules panel', byClass('kb-rules').length === 0);
+  for (const [id, goal, where] of [['pickup_panna', 'First to 15 points', 'Through the legs: 3'], ['pickup_lastman', 'Lose all 3 players first', 'walks off']]) {
+    const fixture = FIXTURES[id];
+    const sheet = watch(ui.preMatch({ ...info(), fixture, needed: fixture.teamSize - 1 }));
+    const panel = byClass('kb-rules')[0];
+    check(`${id} explains its rules`, byClass('kb-h2')[0].textContent === fixture.title && byClass('kb-rules__goal')[0].textContent === goal && all(panel, (n) => n.tagName === 'LI').length === 3 && panel.textContent.includes(where), panel.textContent);
+    check('...once, and outside the scrolling part only the buttons and the clock', byClass('kb-rules__name').length === 0 && !byClass('kb-pre__head')[0].textContent.includes(goal) && byClass('kb-pre__foot')[0].parentNode === byClass('kb-pre')[0]);
+    click(button('Back'));
+    await settle();
+    check('...and closes', sheet.count === 1);
+  }
+  const plain = watch(ui.preMatch(info()));
+  check('the goal of an ordinary match comes from the rules', byClass('kb-pre__rules')[0].textContent.startsWith('First to 3 goals. ') || byClass('kb-pre__rules')[0].textContent.startsWith('First to 5 goals. '), byClass('kb-pre__rules')[0].textContent);
+  click(button('Back'));
+  await settle();
+  check('pre-match is gone', plain.count === 1);
+
   /* match HUD */
   ui.showHud('none');
   ui.configureButtons({ skill: { label: 'Roulette', cooldown: 1 }, pass: { enabled: false } });
@@ -608,6 +682,71 @@ async function run(): Promise<void> {
   const n = inputLog.length;
   fire(byClass('kb-pbtn--pass')[0], 'pointerdown', { pointerId: 21 });
   check('a disabled button feeds nothing', inputLog.length === n && byClass('kb-pbtn--pass')[0].classList.contains('is-nope'));
+  /* style points, banks and players left */
+  const on = (cls: string): number => byClass(cls).filter((x) => x.classList.contains('is-on')).length;
+  check('nothing extra in an ordinary match', on('kb-style') === 0 && on('kb-bank') === 0 && on('kb-left') === 0 && !byClass('kb-score')[0].classList.contains('is-under'));
+  ui.setMatchHud({ style: 120 });
+  ui.update(1 / 60);
+  const styleTag = byClass('kb-style')[0];
+  check('style points show, with a pop', on('kb-style') === 1 && styleTag.textContent === '120' && styleTag.classList.contains('is-pop'));
+  fire(styleTag, 'animationend');
+  ui.setMatchHud({ style: 120 });
+  ui.update(1 / 60);
+  check('the same number does not pop again', !styleTag.classList.contains('is-pop'));
+  ui.setMatchHud({ homeBank: 0, awayBank: 0 });
+  ui.update(1 / 60);
+  const [bankHome, bankAway] = byClass('kb-bank');
+  check('empty banks are calm', on('kb-bank') === 2 && bankHome.textContent === 'Bank0' && !bankHome.classList.contains('is-risk') && byClass('kb-score')[0].classList.contains('is-under'), bankHome.textContent);
+  ui.setMatchHud({ homeBank: 3 });
+  ui.update(1 / 60);
+  check('points in the bank are at stake', bankHome.textContent === 'Bank+3' && bankHome.classList.contains('is-risk') && byClass('kb-bank__num')[0].classList.contains('is-pop') && !bankAway.classList.contains('is-risk'));
+  ui.setMatchHud({ homeBank: 0 });
+  ui.update(1 / 60);
+  check('a lost bank is calm again', bankHome.textContent === 'Bank0' && !bankHome.classList.contains('is-risk'));
+  ui.setMatchHud({ awayBank: null });
+  ui.update(1 / 60);
+  check('null on one side hides both banks', on('kb-bank') === 0 && !byClass('kb-score')[0].classList.contains('is-under'));
+  const pips = (side: number): string => byClass('kb-left__pip', byClass('kb-left')[side]).filter((x) => x.classList.contains('is-on')).map((x) => (x.classList.contains('is-here') ? 'o' : '.')).join('');
+  ui.setMatchHud({ homeLeft: 3, awayLeft: 3 });
+  ui.update(1 / 60);
+  check('everybody is still on the pitch', on('kb-left') === 2 && pips(0) === 'ooo' && pips(1) === 'ooo');
+  ui.setMatchHud({ homeLeft: 1, awayLeft: 2 });
+  ui.update(1 / 60);
+  check('who scored has faded, and the last one stands out', pips(0) === 'o..' && pips(1) === 'oo.' && byClass('kb-left')[0].classList.contains('is-last') && !byClass('kb-left')[1].classList.contains('is-last'));
+  ui.showHud('none');
+  check('the hint goes back up when the match is left', !byClass('kb-score')[0].classList.contains('is-under'));
+  ui.showHud('match');
+  ui.setMatchHud({ homeLeft: 2, awayLeft: 2 });
+  ui.update(1 / 60);
+  check('a new match counts its own team size', pips(0) === 'oo' && pips(1) === 'oo' && on('kb-style') === 0);
+  ui.setMatchHud({ homeLeft: null, awayLeft: null });
+  ui.update(1 / 60);
+  check('null hides the figures', on('kb-left') === 0);
+
+  /* call-outs */
+  const shown = (): string => byClass('kb-call').filter((c) => c.classList.contains('is-on')).sort((a, b) => Number(a.style.order) - Number(b.style.order)).map((c) => c.textContent).join('|');
+  const nodesBefore = all(root, () => true).length;
+  ui.styleCall('Step-over', 20, 0);
+  ui.styleCall('Beaten!', 100, 1);
+  check('call-outs stack, the newest first', shown() === 'Beaten!+100|Step-over+20', shown());
+  ui.styleCall('Nutmeg', 0, 0);
+  ui.styleCall('PANNA!', 300, 2);
+  check('at most three, and no points means no number', shown() === 'PANNA!+300|Nutmeg|Beaten!+100', shown());
+  check('only the newest stands out', byClass('kb-call').filter((c) => c.classList.contains('is-on') && !c.classList.contains('is-old')).map((c) => c.textContent).join() === 'PANNA!+300' && byClass('kb-call--2').length === 1);
+  for (let i = 0; i < 50; i++) ui.styleCall('Feint', i, 0);
+  check('nodes are reused', all(root, () => true).length === nodesBefore && byClass('kb-call').length === 3);
+  check('call-outs never block', ui.isBlocking() === false);
+  await new Promise((r) => setTimeout(r, 800));
+  ui.styleCall('Volley', 100, 0);
+  await new Promise((r) => setTimeout(r, 650));
+  check('old ones go after about 1.3 s, a newer one stays', shown() === 'Volley+100', shown());
+  ui.showHud('none');
+  check('leaving the scene clears them', shown() === '');
+  ui.configureButtons({ sprint: { up: { label: 'Flick up', lit: true }, lit: true } });
+  ui.showHud('none');
+  check('leaving the scene clears the tag and the glow', !upTag('sprint').classList.contains('is-on') && !upTag('sprint').classList.contains('is-lit') && !sprint.classList.contains('is-lit'));
+  ui.showHud('match');
+
   ui.setMatchHud({ goldenGoal: true, hint: null });
   ui.update(1 / 60);
   check('golden goal and hidden hint', byClass('kb-score')[0].classList.contains('is-golden') && !byClass('kb-hint')[0].classList.contains('is-on'));
@@ -652,6 +791,22 @@ async function run(): Promise<void> {
   click(cont);
   await settle();
   check('match result resolves once', mr.count === 1 && ui.isBlocking() === false);
+
+  check('an ordinary result has no extra lines', byClass('kb-result__unit').length === 0 && byClass('kb-result__stat').length === 0);
+  const finishResult = async (r: any): Promise<string> => {
+    const done = watch(ui.matchResult(r, { total: 0, lines: [], levelBefore: 2, levelAfter: 2, pointsGained: 0 }));
+    fakeNow += 1000;
+    const text = byClass('kb-result__head')[0].children.map((c) => c.children.length > 0 ? c.children.map((d) => d.textContent).join(' ') : c.textContent).join('|');
+    click(button('Continue'));
+    click(button('Continue'));
+    await settle();
+    check('...and closes', done.count === 1 && ui.isBlocking() === false);
+    return text;
+  };
+  const pannaText = await finishResult({ ...result, fixtureId: 'pickup_panna', kind: 'pickup', rules: 'panna', goalsFor: 12, goalsAgainst: 7, playerGoals: 1, playerAssists: 0, style: 1250, beats: 4, pannas: 1 });
+  check('Panna Rules counts points', pannaText.includes('points · Panna Rules') && pannaText.includes('1250style points 4opponents beaten 1panna|') && pannaText.includes('You: 1 goal.'), pannaText);
+  const lastText = await finishResult({ ...result, fixtureId: 'pickup_lastman', kind: 'pickup', rules: 'lastman', won: false, goalsFor: 1, goalsAgainst: 3, playerGoals: 0, playerAssists: 0, style: 0, beats: 0, pannas: 0 });
+  check('Last Man Standing counts goals', lastText.includes('goals · Last Man Standing') && lastText.includes('Their whole side walked off first.') && !lastText.includes('style'), lastText);
 
   /* minigame HUD, quit, result */
   ui.showHud('none');

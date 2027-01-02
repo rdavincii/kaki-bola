@@ -175,6 +175,10 @@
   width: calc(var(--B) * 0.86);
   height: calc(var(--B) * 0.86);
 }
+/* OVERHEAD on the small button. */
+.kb-pbtn--shoot.is-long .kb-pbtn__label {
+  font-size: clamp(8px, calc(var(--B) * 0.1), 12px);
+}
 .kb-controls[data-mode='minigame'] .kb-pbtn--shoot {
   right: 0;
   bottom: 0;
@@ -239,12 +243,12 @@
   background: var(--kunyit);
   text-shadow: none;
 }
-.kb-pbtn--pass.is-lit {
+:is(.kb-pbtn--pass, .kb-pbtn--shoot, .kb-pbtn--sprint).is-lit {
   color: var(--ink);
   background: var(--kunyit);
   border-color: var(--cream);
 }
-.kb-pbtn--pass.is-lit .kb-pbtn__label {
+:is(.kb-pbtn--pass, .kb-pbtn--shoot, .kb-pbtn--sprint).is-lit .kb-pbtn__label {
   text-shadow: none;
 }
 .kb-arrow {
@@ -272,6 +276,58 @@
 }
 .kb-pbtn--skill.is-plain .kb-arrow {
   display: none;
+}
+
+/*
+ * The tag on the top edge: what a swipe up does. It sits mostly inside the button, because
+ * SHOOT hangs a few pixels above SPRINT, and SKILL MOVE above PASS.
+ */
+.kb-up {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 50%;
+  display: none;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0 0.5em;
+  font-size: clamp(10px, calc(var(--B) * 0.135), 15px);
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--cream);
+  background: var(--ink);
+  border: var(--line) solid rgba(255, 244, 220, 0.85);
+  border-radius: 999px;
+  transform: translate(-50%, -30%);
+  pointer-events: none;
+}
+.kb-controls[data-mode='match'] .kb-up.is-on {
+  display: flex;
+}
+.kb-up__arrow {
+  width: 0;
+  height: 0;
+  border: 0.32em solid transparent;
+  border-top-width: 0;
+  border-bottom: 0.48em solid currentColor;
+}
+.kb-up.is-lit {
+  color: var(--ink);
+  background: var(--kunyit);
+  border-color: var(--cream);
+  box-shadow: 0 0 0 calc(var(--line) * 0.6) var(--ink);
+}
+.kb-up.is-lit .kb-up__arrow {
+  animation: kb-up 0.5s ease-in-out infinite alternate;
+}
+@keyframes kb-up {
+  from {
+    transform: translateY(0.1em);
+  }
+  to {
+    transform: translateY(-0.18em);
+  }
 }
 
 /* The move being drawn, or why it does not work. */

@@ -14,7 +14,7 @@
  * - facing = Math.atan2(dirX, dirZ), the same yaw convention as the rest of the game.
  * - The pitch is walled: the ball rebounds off every wall. There are no throw-ins.
  */
-import type { Attributes, MoveId, Position, SkillId } from '../core/contracts';
+import type { Attributes, MatchRules, MoveId, Position, SkillId } from '../core/contracts';
 
 export interface PitchDims {
   halfLength: number;
@@ -59,6 +59,15 @@ export interface MPlayer {
   stance: boolean;
   /** What the stance still protects the ball, 1 fresh to 0 worn out. It recovers slowly outside the stance. */
   shield: number;
+  /**
+   * Keeping the ball up. Slower than a run. A tackle misses more often while the ball is high and
+   * wins more often while it is low. Pushing the stick at a defender sends it over their head.
+   */
+  juggling: boolean;
+  /** Defending with the legs shut: nobody puts the ball through them, but the feet are slow to turn. */
+  jockey: boolean;
+  /** Last Man Standing: scored and left. Stands far off the pitch, is never asked and never counts. */
+  out: boolean;
 
   /** Top speeds in m/s, derived from pace. */
   readonly maxSpeed: number;
@@ -91,6 +100,9 @@ export interface MatchWorld {
   readonly pitch: PitchDims;
   readonly teamSize: number;
   readonly targetGoals: number;
+  readonly rules: MatchRules;
+  /** Panna Rules: points each side has in the bank, paid out by its next goal. */
+  readonly bank: [number, number];
   readonly players: MPlayer[];
   readonly ball: MBall;
   /** [home, away]. */
@@ -117,8 +129,12 @@ export type PlayerAction =
   /**
    * power 0..1. aimZ is the target z on the goal line (within +/- goalHalfWidth to be on target).
    * chip: float it over whoever is in the way; power is ignored.
+   * fake: only pretend, and leave the way the stick points; whoever watches buys it.
+   * While juggling it is a volley, with the back to goal an overhead kick.
    */
-  | { type: 'shoot'; power: number; aimZ: number; chip?: boolean }
+  | { type: 'shoot'; power: number; aimZ: number; chip?: boolean; fake?: boolean }
+  /** Flick the ball up and keep it there. */
+  | { type: 'flick' }
   /** Lunge for the ball in the facing direction. Missing leaves the tackler briefly stunned. */
   | { type: 'tackle' }
   /**
@@ -134,6 +150,8 @@ export interface PlayerIntent {
   sprint: boolean;
   /** Hold the street stance (with the ball). The movement then rolls the ball. Missing = no. */
   stance?: boolean;
+  /** Hold the legs shut in front of a carrier (without the ball). Missing = no. */
+  jockey?: boolean;
   /** Edge-triggered request for this tick, or null. The sim ignores impossible actions. */
   action: PlayerAction | null;
 }

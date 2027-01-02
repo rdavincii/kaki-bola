@@ -24,12 +24,29 @@ import {
 } from './characterGeometry';
 import { TUNING } from './cel';
 import { BLOB_MAT, BLOB_MAT_SOFT, CHAR_MAT, CHAR_OUTLINE_MAT, blobGeometry, ringGeometry, ringMaterial } from './materials';
-import { CLIP_CONTACT, CLIP_DURATION, layClip, layStance, makeClipFrame, mirrorUpper, startClip, type FootPlan, type LayerClip } from './clips';
+import {
+  CLIP_CONTACT,
+  CLIP_DURATION,
+  THIGH_HIGH,
+  fromContact,
+  layClip,
+  layJockey,
+  layKeepUp,
+  layStance,
+  makeClipFrame,
+  meetsInAir,
+  mirrorUpper,
+  startClip,
+  type FootPlan,
+  type KeepUp,
+  type LayerClip,
+} from './clips';
 import { Stride, solveLegs, type Foot } from './gait';
 import {
   LEG_FOOT,
   LEG_SHIN,
   LEG_THIGH,
+  OVERHEAD_BALL,
   POSE_HIPS_RX,
   POSE_PX,
   POSE_PY,
@@ -39,6 +56,7 @@ import {
   isWholeBody,
   poseOneShot,
   poseState,
+  type BallSpot,
   type Motion,
 } from './poses';
 import { BONE_COUNT, BONE_MIRROR, BONE_PARENT, BUILD_DIMS, B_EYES, B_HEAD, B_HIPS, B_LIDS, LID_DROP, MODEL_BONES, Y_ANKLE, Y_EYES, Y_NECK, Z_EYES, restPositions, type BuildDims } from './skeleton';
@@ -55,7 +73,8 @@ export interface QualitySource {
 
 /** States that stand or move on their feet: the legs follow the ground. */
 const onFeet = (s: AnimState): boolean => s !== 'cheer' && s !== 'sit' && s !== 'juggle';
-const isGait = (s: AnimState): boolean => s === 'idle' || s === 'walk' || s === 'run' || s === 'sprint' || s === 'stance';
+const isGait = (s: AnimState): boolean =>
+  s === 'idle' || s === 'walk' || s === 'run' || s === 'sprint' || s === 'stance' || s === 'jockey' || s === 'keepup';
 
 /** First and one past the last leg channel. */
 const LEGS_FROM = LEG_THIGH[0];
@@ -78,6 +97,23 @@ const REST_AFTER = 0.35;
 /** The street stance comes in and goes out at these rates, 1/s. */
 const STANCE_IN = 6;
 const STANCE_OUT = 8;
+/** So do the jockey and the keepy-up. */
+const GUARD_IN = 7;
+const GUARD_OUT = 8;
+const UP_IN = 7;
+const UP_OUT = 8;
+/** Height of the eyes over a low stance, for the way down to the ball. */
+const EYES_LOW = 1.28;
+/** A ball further away than this when a strike begins is not the one to hit, body metres. */
+const HIT_REACH = 1.1;
+/** An overhead kick is never struck lower than this: a ball that was lower goes up to it. */
+const OVERHEAD_MIN = 1.3;
+/** Where the ball is taken to be then. */
+const HIT_AT: Record<'volley' | 'airbeat' | 'overhead', Readonly<BallSpot>> = {
+  volley: { ballX: -0.04, ballY: 0.75, ballZ: 0.46 },
+  airbeat: { ballX: 0, ballY: 0.5, ballZ: 0.36 },
+  overhead: OVERHEAD_BALL,
+};
 
 /** One material for group 0 and none for group 1: see dressModel. */
 const OUTLINE_ONLY = [CHAR_OUTLINE_MAT];
@@ -145,7 +181,10 @@ class Rig implements CharacterRig {
   private clipFoot = 1;
   private clipMirror = 1;
   private ballX = 0;
+  private ballY = BALL_RADIUS;
   private ballZ = 0;
+  /** setBall has been called: there is a ball to look at. */
+  private ballKnown = false;
   private ballWeight = 0;
   private ballTouch = -1;
   /** Sole on the ball while standing with it, 0..1. */
@@ -156,6 +195,21 @@ class Rig implements CharacterRig {
   private stanceSide = 1;
   private stanceX = -0.2;
   private stanceZ = 0.26;
+  /** Jockey, 0..1, and where the eyes are on the ball: to the left, and down. */
+  private guard = 0;
+  private eyeYaw = 0;
+  private eyeDown = 0.4;
+  /** Keepy-up, 0..1, the foot of the next touch, touches per second and the ball at the last update. */
+  private up = 0;
+  private upFoot = 1;
+  private upRate = 1.75;
+  private upBallY = 0;
+  /** Cycles of the stride from one touch to the next. */
+  private upSteps = 0.5;
+  private readonly touches: KeepUp = { p: 0, next: 0.42, last: 0.42, nextThigh: false, lastThigh: false, touched: false };
+  /** The ball a strike in the air meets, body space. */
+  private readonly hit: BallSpot = { ballX: 0, ballY: 0, ballZ: 0 };
+  private hitLive = false;
   /** The blend covers the legs too (to or from a pose that is not on its feet). */
   private blendLegs = false;
   private readonly seed = Math.random() * 40;
@@ -255,9 +309,11 @@ class Rig implements CharacterRig {
     if (this.oneShot === null || !isWholeBody(this.oneShot)) this.startBlend(stateBlend(prev, state), legs);
   }
 
-  setBall(x: number, _y: number, z: number, weight: number, touch: number): void {
+  setBall(x: number, y: number, z: number, weight: number, touch: number): void {
     this.ballX = x;
+    this.ballY = y;
     this.ballZ = z;
+    this.ballKnown = true;
     this.ballWeight = weight;
     this.ballTouch = weight > 0.5 ? touch : -1;
   }
@@ -280,20 +336,48 @@ class Rig implements CharacterRig {
     this.oneShot = anim;
     this.oneShotTime = 0;
     this.clipContact = opts?.contactIn ?? CLIP_CONTACT[anim] ?? 0;
-    const length = CLIP_DURATION[anim] + (anim === 'kick' || anim === 'pass' ? this.clipContact : 0);
+    const length = CLIP_DURATION[anim] + (fromContact(anim) ? this.clipContact : 0);
     this.oneShotDuration = opts?.duration ?? length;
     this.onDone = onDone ?? null;
+    if (meetsInAir(anim)) this.aim(anim as keyof typeof HIT_AT);
     if (isWholeBody(anim)) {
       this.startBlend(0.07, true);
       return;
     }
     // Skills pick the foot by the side they leave to, kicks by the foot that is free.
     const side = opts?.side ?? 0;
-    const left = side !== 0 ? side > 0 : anim === 'kick' || anim === 'pass' || anim === 'nutmeg' ? this.stride.freeFoot() === 0 : false;
+    const left = side !== 0 ? side > 0 : this.handyFoot(anim) === 0;
     this.clipFoot = left ? 0 : 1;
     this.clipMirror = left ? -1 : 1;
     this.startBlend(0.06, false);
     if (onFeet(this.state)) startClip(anim, this.stride, this.clipFoot, this.clipMirror, this.root.rotation.y);
+  }
+
+  /** The foot for a clip that leaves it open. */
+  private handyFoot(anim: OneShot): number {
+    switch (anim) {
+      case 'volley':
+      case 'airbeat':
+        // Out of the keepy-up: the foot that is still up, or the one that is next.
+        if (this.up > 0) return this.touches.touched && this.touches.p < 0.16 ? 1 - this.upFoot : this.upFoot;
+        return this.stride.freeFoot();
+      case 'kick':
+      case 'pass':
+      case 'nutmeg':
+      case 'flickup':
+        return this.stride.freeFoot();
+      case 'lobbed':
+        // Turns round on the side the ball goes by.
+        return this.ballKnown && this.acrossOf(this.ballX, this.ballZ) < -0.05 ? 0 : 1;
+      default:
+        return 1;
+    }
+  }
+
+  /** How far to the character's left a point is, body metres. */
+  private acrossOf(x: number, z: number): number {
+    const yaw = this.root.rotation.y, p = this.root.position;
+    return ((x - p.x) * Math.cos(yaw) - (z - p.z) * Math.sin(yaw)) / this.look.scale;
   }
 
   update(dt: number): void {
@@ -323,10 +407,14 @@ class Rig implements CharacterRig {
     const shot = this.oneShot;
     const feet = this.stride.feet;
     feet[0].ow = feet[1].ow = 0;
+    feet[0].rush = feet[1].rush = 1;
+    feet[0].splay = feet[1].splay = 0;
     let legs = onFeet(this.state);
 
     if (shot !== null && isWholeBody(shot)) {
-      poseOneShot(shot, live, this.oneShotTime / this.oneShotDuration, this.oneShotTime);
+      if (shot === 'overhead') this.followHit();
+      poseOneShot(shot, live, this.oneShotTime, this.oneShotDuration, this.clipContact, this.hit);
+      this.up = this.guard = 0;
       legs = false;
     } else {
       // The juggle loop runs from the moment the state was set, so its owner can time the ball.
@@ -335,8 +423,10 @@ class Rig implements CharacterRig {
       this.readMotion(dt, yaw);
       poseState(this.state, live, t, this.motion);
       this.holdStance(dt, t);
+      this.holdJockey(dt, t, yaw, shot);
+      this.holdKeepUp(dt, shot);
       if (shot !== null) this.layShot(shot as LayerClip, yaw);
-      if (legs) this.restFoot(dt, shot === null && this.stance === 0, yaw);
+      if (legs) this.restFoot(dt, shot === null && this.stance === 0 && this.up === 0, yaw);
       const scale = this.look.scale;
       const p = this.root.position;
       this.stride.update(dt, p.x / scale, p.z / scale, yaw + live[POSE_SPIN], this.motion.hipTurn);
@@ -390,13 +480,13 @@ class Rig implements CharacterRig {
     let way = g.speed > 0.3 ? Math.atan2(g.across, g.forward) : 0;
     if (way > 1.9) way -= Math.PI;
     else if (way < -1.9) way += Math.PI;
-    // In the street stance they stay square to the opponent.
-    const turn = clamp(way, -LEAN.HIP_TURN, LEAN.HIP_TURN) * Math.min(1, g.speed / 1.5) * (1 - this.stance);
+    // In the street stance and in the jockey they stay square to the opponent.
+    const turn = clamp(way, -LEAN.HIP_TURN, LEAN.HIP_TURN) * Math.min(1, g.speed / 1.5) * (1 - this.stance) * (1 - this.guard);
     m.hipTurn += (turn - m.hipTurn) * (1 - Math.exp(-12 * dt));
 
     m.ball += (this.ballWeight - m.ball) * (1 - Math.exp(-12 * dt));
     g.ball = m.ball;
-    g.touch = this.ballTouch;
+    g.touch = this.state === 'keepup' ? -1 : this.ballTouch;
     g.hipX = this.dims.hipX;
     this.lookAtBall(yaw);
   }
@@ -408,8 +498,11 @@ class Rig implements CharacterRig {
     const dz = (this.ballZ - this.root.position.z) * s;
     const sin = Math.sin(yaw), cos = Math.cos(yaw);
     const c = this.clip;
+    c.ballR = BALL_RADIUS * s;
+    c.ballY = c.ballR;
     if (this.ballWeight > 0.5) {
       c.ballX = clamp(dx * cos - dz * sin, -0.55, 0.55);
+      c.ballY = this.ballY * s;
       c.ballZ = clamp(dx * sin + dz * cos, -0.55, 0.62);
       this.motion.ballYaw = Math.atan2(c.ballX, Math.max(0.2, c.ballZ));
     } else {
@@ -429,6 +522,11 @@ class Rig implements CharacterRig {
       // The body turns over a ball that does not: look for it from the heading of this moment.
       const u = clamp(t / this.oneShotDuration, 0, 1);
       this.lookAtBall(yaw + Math.PI * 2 * u * u * (3 - 2 * u) * mirror);
+    } else if (meetsInAir(anim)) {
+      this.followHit();
+      c.ballX = this.hit.ballX;
+      c.ballY = this.hit.ballY;
+      c.ballZ = this.hit.ballZ;
     }
     if (mirror < 0) {
       c.ballX = -c.ballX;
@@ -436,9 +534,41 @@ class Rig implements CharacterRig {
     }
     layClip(anim, live, c, t, this.clipContact, this.oneShotDuration);
     if (mirror < 0) mirrorUpper(live);
+    // A call leaves both feet to whatever they are doing.
+    if (anim === 'wave') return;
     const feet = this.stride.feet;
     this.plan(feet[this.clipFoot], c.act, mirror);
     this.plan(feet[1 - this.clipFoot], c.other, mirror);
+    if (meetsInAir(anim)) feet[this.clipFoot].rush = 2;
+  }
+
+  /** A strike in the air begins: it goes for the ball where that is now, if it is near enough. */
+  private aim(anim: keyof typeof HIT_AT): void {
+    const h = this.hit;
+    h.ballX = h.ballZ = 0;
+    this.hitLive = this.ballKnown;
+    if (this.hitLive) this.seeHit();
+    if (this.hitLive && h.ballX * h.ballX + h.ballZ * h.ballZ < HIT_REACH * HIT_REACH && h.ballY > 0.25 && h.ballY < 1.9) return;
+    const at = HIT_AT[anim];
+    h.ballX = at.ballX;
+    h.ballY = at.ballY;
+    h.ballZ = at.ballZ;
+    this.hitLive = false;
+  }
+
+  /** Until the boot is there the ball may still move, but not once it is nobody's: then it has been struck. */
+  private followHit(): void {
+    if (this.hitLive && this.ballWeight > 0.5 && this.oneShotTime <= this.clipContact) this.seeHit();
+  }
+
+  private seeHit(): void {
+    const h = this.hit;
+    const s = 1 / this.look.scale;
+    const yaw = this.root.rotation.y, p = this.root.position;
+    h.ballX = this.acrossOf(this.ballX, this.ballZ);
+    h.ballY = this.ballY * s;
+    if (this.oneShot === 'overhead' && h.ballY < OVERHEAD_MIN) h.ballY = HIT_AT.overhead.ballY;
+    h.ballZ = ((this.ballX - p.x) * Math.sin(yaw) + (this.ballZ - p.z) * Math.cos(yaw)) * s;
   }
 
   private plan(f: Foot, p: FootPlan, mirror: number): void {
@@ -447,6 +577,7 @@ class Rig implements CharacterRig {
     f.oy = p.y;
     f.oz = p.z;
     f.opitch = p.pitch;
+    f.splay = p.splay * p.w;
   }
 
   /** Street stance: low and side-on, the sole of the foot on the ball's side on top of it. */
@@ -475,6 +606,107 @@ class Rig implements CharacterRig {
     f.oy = (2 * BALL_RADIUS) / this.look.scale + Y_ANKLE;
     f.oz = this.stanceZ;
     f.opitch = 0.1;
+  }
+
+  /** Jockey: the layer over the run, and a stride with the feet together. */
+  private holdJockey(dt: number, t: number, yaw: number, shot: OneShot | null): void {
+    const g = this.stride;
+    this.guard = clamp(this.guard + (this.state === 'jockey' ? dt * GUARD_IN : -dt * GUARD_OUT), 0, 1);
+    const w = this.guard * this.guard * (3 - 2 * this.guard);
+    // A clip that puts the feet somewhere is not argued with.
+    g.shut = shot === null || shot === 'wave' ? w : 0;
+    if (w === 0) return;
+    let side = 0, down = 0.4;
+    if (this.ballKnown) {
+      const p = this.root.position, s = 1 / this.look.scale;
+      const dx = (this.ballX - p.x) * s, dz = (this.ballZ - p.z) * s;
+      const sin = Math.sin(yaw), cos = Math.cos(yaw);
+      const across = dx * cos - dz * sin, ahead = dx * sin + dz * cos;
+      side = Math.atan2(across, Math.max(0.15, ahead));
+      down = Math.atan2(EYES_LOW - this.ballY * s, Math.max(0.5, Math.sqrt(dx * dx + dz * dz)));
+    }
+    const k = 1 - Math.exp(-14 * dt);
+    this.eyeYaw += (side - this.eyeYaw) * k;
+    this.eyeDown += (down - this.eyeDown) * k;
+    // Knees pressed together.
+    if (g.shut > 0) g.feet[0].splay = g.feet[1].splay = -0.16 * w;
+    layJockey(this.live, w, clamp(g.across / 2.5, -1, 1), Math.min(1, g.speed), g.phase, t, this.eyeYaw, this.eyeDown);
+  }
+
+  /**
+   * Keepy-up: counts the touches, sees how high the ball will be at the next one, and sends the
+   * boots, or a thigh, to it in turn. The steps in between fall in with the touches.
+   */
+  private holdKeepUp(dt: number, shot: OneShot | null): void {
+    const g = this.stride;
+    const on = this.state === 'keepup';
+    g.beat = 0;
+    if (!on && this.up === 0) return;
+    const c = this.clip;
+    const k = this.touches;
+    const held = this.ballWeight > 0.5 && this.ballTouch >= 0;
+    if (on && this.up === 0) {
+      // After a flick the other foot has the first touch, else the one on the side of the ball.
+      this.upFoot = shot === 'flickup' ? 1 - this.clipFoot : c.ballX > 0.03 ? 0 : 1;
+      k.p = held ? this.ballTouch : 0;
+      k.touched = k.nextThigh = k.lastThigh = false;
+      k.last = held ? c.ballY : 0.42;
+      k.next = 0.42;
+      this.upBallY = c.ballY;
+    }
+    this.up = clamp(this.up + (on ? dt * UP_IN : -dt * UP_OUT), 0, 1);
+    const w = this.up * this.up * (3 - 2 * this.up);
+
+    if (held && on) {
+      let step = this.ballTouch - k.p;
+      if (step < -0.35) {
+        // A touch.
+        step += 1;
+        this.upFoot = 1 - this.upFoot;
+        k.touched = true;
+        k.last = c.ballY;
+        k.lastThigh = k.nextThigh;
+        k.nextThigh = false;
+      } else if (step > 0.001 && k.p > 0.3 && k.p < 0.9) {
+        // The flight is a parabola: the height now, at the last touch, and how fast it changes.
+        const p = this.ballTouch, slope = (c.ballY - this.upBallY) / step;
+        const a = (c.ballY - k.last - slope * p) / (p * p);
+        const next = clamp(k.last + slope + a * (2 * p - 1), 0.3, 1.2);
+        k.next += (next - k.next) * 0.3;
+      }
+      if (step > 0 && dt > 0) this.upRate += (clamp(step / dt, 0.7, 4) - this.upRate) * (1 - Math.exp(-8 * dt));
+      k.p = this.ballTouch;
+      // Late in the flight the ball itself is the better guide.
+      if (k.p > 0.9) k.next += (c.ballY - k.next) * 0.5;
+      if (k.p > 0.45 && k.p < 0.7) k.nextThigh = k.next > THIGH_HIGH;
+    }
+    this.upBallY = c.ballY;
+
+    const live = this.live;
+    const mirror = this.upFoot === 1 ? 1 : -1;
+    c.act.w = c.other.w = 0;
+    if (mirror < 0) {
+      c.ballX = -c.ballX;
+      mirrorUpper(live);
+    }
+    layKeepUp(live, c, w, k, g.hipX);
+    if (mirror < 0) {
+      c.ballX = -c.ballX;
+      mirrorUpper(live);
+    }
+
+    if (on) {
+      // One step to a touch at a stroll, three at a jog; the foot of the touch swings through on it.
+      const long = g.speed / (this.upRate * this.upSteps);
+      if (this.upSteps === 0.5 ? long > 1.25 : g.speed / (this.upRate * 0.5) < 1) this.upSteps = this.upSteps === 0.5 ? 1.5 : 0.5;
+      g.beat = this.upRate * this.upSteps;
+      const swing = g.share + (1 - g.share) * 0.35;
+      g.beatPhase = swing - this.upSteps * (1 - k.p) + (this.upFoot === 0 ? 0 : 0.5);
+    }
+    if (shot !== null && shot !== 'wave') return;
+    const feet = g.feet;
+    this.plan(feet[this.upFoot], c.act, mirror);
+    this.plan(feet[1 - this.upFoot], c.other, mirror);
   }
 
   /** Standing still with the ball: put the right sole on it. */

@@ -15,6 +15,7 @@ import type {
   AttributeKey,
   GameContext,
   GameState,
+  MatchRules,
   MinigameKind,
   Position,
   ProgressionApi,
@@ -28,8 +29,10 @@ import { RECRUITS, RECRUIT_IDS } from '../../src/data/cast';
 import { FIXTURES } from '../../src/data/fixtures';
 import { SKILLS, SKILL_IDS } from '../../src/data/skills';
 import { createProgression } from '../../src/systems';
+import { styleShare } from '../../src/systems/awards';
 import {
   COLLECTIBLE_XP,
+  LABELS,
   MATCH,
   MAX_LEVEL,
   MINIGAME,
@@ -72,6 +75,8 @@ interface Game {
   /** Attributes the simulated player puts every point into, lowest first. */
   favourites: AttributeKey[];
   totalXp: number;
+  /** Total XP after every step of the route. */
+  totals: number[];
   spentPoints: number;
   retrainPoints: number;
   seen: { xp: number; levelUps: number[]; levelUpPoints: number; skills: string[]; recruits: string[]; changed: number };
@@ -112,6 +117,7 @@ function newGame(name: string, position: Position, favourites: AttributeKey[], s
     p,
     favourites,
     totalXp: 0,
+    totals: [],
     spentPoints: 0,
     retrainPoints: 0,
     seen,
@@ -213,6 +219,7 @@ function record(g: Game, label: string, award: XpAward | null): XpAward | null {
     if (g.firstLevelUpStep === null && s.level > 1) g.firstLevelUpStep = g.step;
     if (g.reachedMaxAtStep === null && s.level >= g.p.maxLevel) g.reachedMaxAtStep = g.step;
   }
+  g.totals.push(g.totalXp);
   spendAll(g);
   invariants(g, label);
 
@@ -233,6 +240,8 @@ interface Score {
   goals: number;
   assists: number;
   forfeited?: boolean;
+  style?: number;
+  rules?: MatchRules;
 }
 
 /** What main.finishMatch does, then the award. */
@@ -253,6 +262,8 @@ function match(g: Game, fixtureId: string, sc: Score, label?: string): XpAward {
     goalsAgainst: sc.ga,
     playerGoals: sc.goals,
     playerAssists: sc.assists,
+    rules: sc.rules,
+    style: sc.style,
     duration: 180,
   });
   const text = label ?? `${fixture?.title ?? fixtureId} ${sc.won ? 'WIN' : 'loss'} ${sc.gf}-${sc.ga}`;
@@ -305,6 +316,24 @@ const LOSS = (gf: number, ga: number, goals: number, assists: number): Score => 
 /* Routes                                                              */
 /* ------------------------------------------------------------------ */
 
+/** Style points of the simulated player's side in each match. A fixture that is not in the table has none. */
+type StylePlan = Record<string, number>;
+const PLAIN: StylePlan = {};
+/**
+ * A few tricks a match, one or two more as the moves are learned. The match department expects
+ * 300 to 800 points from a beginner and 1500 to 3000 from somebody good.
+ */
+const SOME_TRICKS: StylePlan = {
+  duel_adi: 300,
+  match_flats: 400,
+  duel_yana: 500,
+  pickup: 600,
+  match_otai: 600,
+  match_school: 700,
+  match_final: 800,
+};
+const SHOWMAN: StylePlan = Object.fromEntries(Object.keys(FIXTURES).map((id) => [id, 3000]));
+
 interface MainOptions {
   /** Story rewards from the Narrative department, 30 to 80 XP each. */
   storyXp: number[];
@@ -314,11 +343,12 @@ interface MainOptions {
   /** Goals conceded in each story match. */
   conceded: number;
   juggleScore: number;
+  style: StylePlan;
 }
 
-const TYPICAL: MainOptions = { storyXp: [40, 50, 50, 60, 80], goals: 2, assists: 1, conceded: 3, juggleScore: 12 };
-const LEAN: MainOptions = { storyXp: [30, 30, 30], goals: 0, assists: 0, conceded: 4, juggleScore: 10 };
-const RICH: MainOptions = { storyXp: [80, 80, 80, 80, 80, 80], goals: 4, assists: 2, conceded: 1, juggleScore: 25 };
+const TYPICAL: MainOptions = { storyXp: [40, 50, 50, 60, 80], goals: 2, assists: 1, conceded: 3, juggleScore: 12, style: SOME_TRICKS };
+const LEAN: MainOptions = { storyXp: [30, 30, 30], goals: 0, assists: 0, conceded: 4, juggleScore: 10, style: PLAIN };
+const RICH: MainOptions = { storyXp: [80, 80, 80, 80, 80, 80], goals: 4, assists: 2, conceded: 1, juggleScore: 25, style: SHOWMAN };
 
 /**
  * Main story only: two recruit challenges (Adi's duel, Mei Ling's juggling), three matches
@@ -330,37 +360,39 @@ function mainRoute(g: Game, o: MainOptions): number {
     const xp = rewards.shift();
     if (xp !== undefined) story(g, xp, `Story: ${label}`);
   };
+  const play = (id: string, sc: Score): XpAward => match(g, id, { ...sc, style: o.style[id] });
 
   reward('Uncle Raju takes you in');
-  match(g, 'duel_adi', WIN(3, 1, 3, 0));
+  play('duel_adi', WIN(3, 1, 3, 0));
   g.p.recruit('adi');
   if (o.storyXp.length > 3) reward('first teammate');
   minigame(g, 'juggle', o.juggleScore, 10, 'recruit_meiling', `Mei Ling's juggling challenge (${o.juggleScore})`);
   g.p.recruit('meiling');
   check(g.p.buildTeam(3).length === 3, `[${g.name}] two recruits make a full 3v3 team`);
 
-  match(g, 'match_flats', WIN(5, o.conceded, o.goals, o.assists));
+  play('match_flats', WIN(5, o.conceded, o.goals, o.assists));
   reward('the flats respect you');
-  match(g, 'match_otai', WIN(5, o.conceded, o.goals, o.assists));
+  play('match_otai', WIN(5, o.conceded, o.goals, o.assists));
   if (o.storyXp.length > 4) reward("Uncle Raju's old boots");
-  match(g, 'match_school', WIN(5, o.conceded, o.goals, o.assists));
+  play('match_school', WIN(5, o.conceded, o.goals, o.assists));
   if (o.storyXp.length > 5) reward('Geng Besi calls you out');
   const beforeFinal = g.state.level;
-  match(g, 'match_final', WIN(5, Math.max(o.conceded, 1), Math.min(o.goals + 1, 5), o.assists));
+  play('match_final', WIN(5, Math.max(o.conceded, 1), Math.min(o.goals + 1, 5), o.assists));
   reward("the scout's invitation");
   return beforeFinal;
 }
 
 /** Everything: the main story with all the side content woven in where a player would meet it. */
-function completionistRoute(g: Game): { beforeRepeatables: number; pickupsAfterStory: number } {
+function completionistRoute(g: Game, style: StylePlan): { beforeRepeatables: number; pickupsAfterStory: number } {
   let ball = 0;
   const football = (): XpAward => collect(g, `ball_${++ball}`);
-  const pickupWin = (): XpAward => match(g, 'pickup', WIN(5, 3, 2, 1), `Pickup game WIN 5-3 (Lv ${g.state.level})`);
+  const play = (id: string, sc: Score, label?: string): XpAward => match(g, id, { ...sc, style: style[id] }, label);
+  const pickupWin = (): XpAward => play('pickup', WIN(5, 3, 2, 1), `Pickup game WIN 5-3 (Lv ${g.state.level})`);
 
   story(g, 40, 'Story: Uncle Raju takes you in');
   football();
   minigame(g, 'juggle', 6, null, null, 'Juggling practice (6)');
-  match(g, 'duel_adi', WIN(3, 1, 3, 0));
+  play('duel_adi', WIN(3, 1, 3, 0));
   g.p.recruit('adi');
   minigame(g, 'juggle', 9, SKILLS.stepover.challenge.goal, 'skill_stepover', 'Step-over challenge: juggle 8 (9)');
   learn(g, 'stepover');
@@ -372,29 +404,29 @@ function completionistRoute(g: Game): { beforeRepeatables: number; pickupsAfterS
   minigame(g, 'juggle', 11, SKILLS.nutmeg.challenge.goal, 'skill_nutmeg', 'Nutmeg challenge: juggle 10 (11)');
   learn(g, 'nutmeg');
 
-  match(g, 'match_flats', WIN(5, 1, 2, 1));
+  play('match_flats', WIN(5, 1, 2, 1));
   pickupWin();
   story(g, 50, 'Story: the flats respect you');
   minigame(g, 'targets', 45, null, null, 'Target practice (45)');
   story(g, 60, "Story: Danial's favour done");
   g.p.recruit('tembok');
-  match(g, 'duel_yana', WIN(3, 2, 3, 0));
+  play('duel_yana', WIN(3, 2, 3, 0));
   learn(g, 'roulette');
   football();
   football();
 
-  match(g, 'match_otai', WIN(5, 3, 2, 1));
+  play('match_otai', WIN(5, 3, 2, 1));
   story(g, 60, "Story: Uncle Raju's old boots");
   minigame(g, 'targets', 60, 50, 'recruit_kavi', "Kavi's target challenge (60)");
   g.p.recruit('kavi');
   minigame(g, 'targets', 70, SKILLS.powershot.challenge.goal, 'skill_powershot', 'Power shot challenge: 60 pts (70)');
   learn(g, 'powershot');
   pickupWin();
-  match(g, 'pickup', LOSS(3, 5, 1, 1), `Pickup game loss 3-5 (Lv ${g.state.level})`);
+  play('pickup', LOSS(3, 5, 1, 1), `Pickup game loss 3-5 (Lv ${g.state.level})`);
   football();
   football();
 
-  match(g, 'match_school', WIN(5, 3, 2, 1));
+  play('match_school', WIN(5, 3, 2, 1));
   minigame(g, 'juggle', 21, SKILLS.rainbow.challenge.goal, 'skill_rainbow', 'Rainbow flick challenge: juggle 20 (21)');
   learn(g, 'rainbow');
   football();
@@ -406,7 +438,7 @@ function completionistRoute(g: Game): { beforeRepeatables: number; pickupsAfterS
   minigame(g, 'juggle', 24, null, null, 'Juggling practice (24, record)');
   minigame(g, 'targets', 110, null, null, 'Target practice (110, record)');
 
-  match(g, 'match_final', WIN(5, 4, 3, 1));
+  play('match_final', WIN(5, 4, 3, 1));
   story(g, 80, "Story: the scout's invitation");
   const beforeRepeatables = g.state.level;
 
@@ -502,9 +534,9 @@ mainRoute(leanGame, LEAN);
 const richGame = newGame('main rich', 'playmaker', ['passing', 'dribbling']);
 richGame.quiet = true;
 mainRoute(richGame, RICH);
-console.log(`lean    (3 story rewards of 30, no goals or assists by you):   level ${leanGame.state.level}, ${leanGame.totalXp} XP`);
+console.log(`lean    (3 story rewards of 30, no goals, assists or tricks):  level ${leanGame.state.level}, ${leanGame.totalXp} XP`);
 console.log(`typical (5 story rewards, 2 goals and 1 assist a match):       level ${mainGame.state.level}, ${mainGame.totalXp} XP`);
-console.log(`rich    (6 story rewards of 80, 4 goals and 2 assists a match): level ${richGame.state.level}, ${richGame.totalXp} XP`);
+console.log(`rich    (6 rewards of 80, 4 goals, 2 assists, 3000 style each):  level ${richGame.state.level}, ${richGame.totalXp} XP`);
 check(leanGame.state.level >= 6 && leanGame.state.level <= 7, `lean main story ends at level 6 or 7 (${leanGame.state.level})`);
 check(richGame.state.level >= 7 && richGame.state.level <= 8, `rich main story ends at level 7 or 8 (${richGame.state.level})`);
 
@@ -515,7 +547,7 @@ check(richGame.state.level >= 7 && richGame.state.level <= 8, `rich main story e
 section('Route B: completionist (striker, points into shooting, pace and dribbling)');
 console.log(HEADER);
 const fullGame = newGame('full', 'striker', ['shooting', 'pace', 'dribbling']);
-const full = completionistRoute(fullGame);
+const full = completionistRoute(fullGame, SOME_TRICKS);
 {
   const s = fullGame.state;
   check(s.level === fullGame.p.maxLevel, `completionist reaches level ${fullGame.p.maxLevel} (level ${s.level})`);
@@ -534,6 +566,66 @@ const full = completionistRoute(fullGame);
     `-> level ${s.level}, ${fullGame.totalXp} XP, level ${full.beforeRepeatables} when the story ended, ${full.pickupsAfterStory} pickup games after it, ` +
       `favourites ${fullGame.favourites.map((k) => `${k} ${START_ATTRIBUTES.striker[k]} -> ${s.attributes[k]}`).join(', ')}`,
   );
+}
+
+/* ------------------------------------------------------------------ */
+/* 4b. Style must not shorten the chapter                              */
+/* ------------------------------------------------------------------ */
+
+section('Chapter length: when each level is reached, against the game before style paid');
+{
+  /** Total XP to reach levels 1 to 10 before matches paid for style. */
+  const OLD_TOTALS = [0, 60, 170, 340, 580, 900, 1300, 1780, 2360, 3020];
+  const g = newGame('length', 'striker', []);
+  const newTotals = OLD_TOTALS.map((_, i) => xpToReach(i + 1, g.p));
+
+  /** Where in a route the total passes `xp`, in steps, a part of a step included. null = never. */
+  const stepOf = (totals: number[], xp: number): number | null => {
+    for (let i = 0; i < totals.length; i++) {
+      const before = i === 0 ? 0 : totals[i - 1];
+      if (totals[i] >= xp) return i + (xp - before) / Math.max(1, totals[i] - before);
+    }
+    return null;
+  };
+  const run = (route: (game: Game) => void): number[] => {
+    const game = newGame('length run', 'striker', ['shooting', 'pace', 'dribbling']);
+    game.quiet = true;
+    route(game);
+    return game.totals;
+  };
+  const routes: { name: string; end: number; run: (style: StylePlan) => number[] }[] = [
+    { name: 'main story', end: 7, run: (style) => run((game) => void mainRoute(game, { ...TYPICAL, style })) },
+    { name: 'completionist', end: 10, run: (style) => run((game) => void completionistRoute(game, style)) },
+  ];
+  for (const r of routes) {
+    const plain = r.run(PLAIN);
+    const tricks = r.run(SOME_TRICKS);
+    console.log(`${r.name}: step at which the level is reached`);
+    console.log(`  ${pad('level', 26)}${[2, 3, 4, 5, 6, 7, 8, 9, 10].filter((l) => l <= r.end).map((l) => lpad(l, 7)).join('')}`);
+    const row = (label: string, totals: number[], need: number[]): (number | null)[] => {
+      const steps = need.slice(1, r.end).map((xp) => stepOf(totals, xp));
+      console.log(`  ${pad(label, 26)}${steps.map((s) => lpad(s === null ? '-' : s.toFixed(1), 7)).join('')}`);
+      return steps;
+    };
+    const was = row('before', plain, OLD_TOTALS);
+    const now = row('now, some tricks', tricks, newTotals);
+    const dry = row('now, no tricks at all', plain, newTotals);
+    for (let i = 3; i < was.length; i++) {
+      const a = was[i];
+      const b = now[i];
+      if (a === null || b === null) continue;
+      check(Math.abs(1 - b / a) <= 0.05, `${r.name}: level ${i + 2} comes within 5% of where it came before (step ${a.toFixed(1)}, now ${b.toFixed(1)})`);
+      const c = dry[i];
+      if (c !== null) check(c / a - 1 <= 0.05, `${r.name}: level ${i + 2} is at most 5% later without any tricks (step ${a.toFixed(1)}, now ${c.toFixed(1)})`);
+    }
+    // The same by XP alone, which no single big step can hide: income against the price of the levels.
+    const steps = Math.min(plain.length, tricks.length) - 1;
+    const income = tricks[steps] / plain[steps];
+    const price = newTotals[r.end - 1] / OLD_TOTALS[r.end - 1];
+    const shorter = 1 - price / income;
+    console.log(`  income +${((income - 1) * 100).toFixed(1)}%, levels +${((price - 1) * 100).toFixed(1)}%: the same levels take ${(shorter * 100).toFixed(1)}% less play`);
+    check(shorter <= 0.05, `${r.name}: the chapter is at most 5% shorter than before (${(shorter * 100).toFixed(1)}%)`);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -653,6 +745,82 @@ function createProbe(g: Game, level: number): ProgressionApi {
   g.state.level = level;
   const events = createEvents();
   return createProgression({ state: g.state, events } as unknown as GameContext);
+}
+
+section('Style and the three sets of rules');
+{
+  const POINTS = [20, 100, 150, 300, 500, 800, 1500, 2000, 2500, 6000];
+  console.log(`${pad('style points', 30)}${POINTS.map((p) => lpad(p, 6)).join('')}`);
+  console.log(`${pad('share of the base', 30)}${POINTS.map((p) => lpad(`${(styleShare(p) * 100).toFixed(1)}%`, 6)).join('')}`);
+  const styleXp = (fixtureId: string, sc: Score): number => {
+    const g = newGame('style', 'striker', []);
+    g.quiet = true;
+    const award = match(g, fixtureId, sc);
+    const line = award.lines.find((l) => l.label === LABELS.style(Math.floor(sc.style ?? 0)));
+    check((line?.xp ?? 0) >= 0 && award.lines.every((l, i) => i === 0 || l.xp > 0), `${fixtureId}: no bonus line of 0 XP`);
+    return line?.xp ?? 0;
+  };
+  for (const [label, id, sc] of [
+    ['Budak Flat won (140)', 'match_flats', WIN(5, 3, 2, 1)],
+    ['Budak Flat lost (50)', 'match_flats', LOSS(3, 5, 1, 1)],
+    ['Geng Besi won (420)', 'match_final', WIN(5, 3, 2, 1)],
+    ['Geng Besi lost (120)', 'match_final', LOSS(3, 5, 1, 1)],
+    ['Panna Rules won (80)', 'pickup_panna', { ...WIN(13, 7, 2, 1), rules: 'panna' }],
+    ['Last Man Standing won (80)', 'pickup_lastman', { ...WIN(3, 2, 2, 1), rules: 'lastman' }],
+  ] as [string, string, Score][]) {
+    console.log(`${pad(label, 30)}${POINTS.map((style) => lpad(`+${styleXp(id, { ...sc, style })}`, 6)).join('')}`);
+  }
+
+  check(styleShare(0) === 0 && styleShare(-50) === 0 && styleShare(NaN) === 0, 'no style, no share');
+  check(Math.abs(styleShare(2500) - 0.25) < 1e-9 && styleShare(1e9) === styleShare(2500), 'the share is 25% at 2500 points and stays there');
+  for (let p = 100; p <= 2400; p += 100) {
+    const step = styleShare(p + 100) - styleShare(p);
+    check(step > 0 && step < styleShare(p) - styleShare(p - 100), `the share still rises at ${p} points, but less steeply`);
+  }
+  check(styleXp('match_flats', { ...WIN(5, 3, 2, 1), style: 0 }) === 0, 'no style line without style');
+  check(styleXp('match_flats', WIN(5, 3, 2, 1)) === 0, 'no style line when the result says nothing about style');
+
+  for (const id of Object.keys(FIXTURES)) {
+    const fixture = FIXTURES[id];
+    const rules = fixture.rules;
+    const fresh = (sc: Score): XpAward => {
+      const g = newGame(`style ${id}`, 'striker', []);
+      g.quiet = true;
+      return match(g, id, { rules, ...sc });
+    };
+    const target = fixture.targetGoals;
+    const gone = fresh({ won: false, gf: 2, ga: 1, goals: 2, assists: 0, forfeited: true, style: 3000 });
+    check(gone.total === 0 && gone.lines.length === 1, `${id}: a forfeit pays nothing, whatever the style`);
+
+    // The plainest win against the best defeat there can be: one short, every goal yours, all the style.
+    const plain = fresh(WIN(target, target - 1, 0, 0));
+    const showy = fresh({ ...LOSS(target - 1, target, target - 1, 0), style: 9999 });
+    check(showy.total < plain.total * 0.65, `${id}: the showiest defeat (${showy.total}) pays far less than the plainest win (${plain.total})`);
+
+    // A score of 0 means no goal, whether the score counts goals or points.
+    const blank = fresh(LOSS(0, target, 0, 0));
+    check(blank.lines[0].label === LABELS.heavyLoss && blank.total === Math.round(fixture.xpLose * MATCH.shutoutLossFactor), `${id}: losing without a goal pays half (${blank.total})`);
+    const one = fresh(LOSS(1, target, 1, 0));
+    check(one.lines[0].label === LABELS.loss && one.lines[0].xp === fixture.xpLose, `${id}: one goal is enough for the whole consolation (${one.lines[0].xp})`);
+    const clean = fresh(WIN(target, 0, 0, 0));
+    check(clean.lines.length === 2 && clean.lines[1].label === LABELS.cleanWin, `${id}: conceding nothing is a clean sheet`);
+    check(fresh(WIN(target, 1, 0, 0)).lines.length === 1, `${id}: conceding once is not`);
+    const many = fresh(WIN(target + 4, 1, 12, 0));
+    check(many.lines[1].xp === MATCH.goalCap * Math.round(fixture.xpWin * MATCH.goalBonus), `${id}: twelve goals pay like ${MATCH.goalCap}`);
+  }
+
+  // Points are not goals: 14 points out of two goals pay for two goals.
+  const g = newGame('panna', 'striker', []);
+  g.quiet = true;
+  const panna = match(g, 'pickup_panna', { ...WIN(14, 3, 2, 1), rules: 'panna', style: 2500 });
+  console.log(`\nPanna Rules, 14-3 with two goals: ${panna.lines.map((l) => `${l.label} ${l.xp}`).join(' | ')}`);
+  check(panna.lines.map((l) => l.label).join('|') === ['Panna Rules won', LABELS.goals(2), LABELS.assists(1), LABELS.style(2500)].join('|'), 'Panna Rules pays for goals, not points');
+  check(panna.lines[1].xp === 2 * 4 && panna.lines[3].xp === 20, `Panna Rules: two goals ${panna.lines[1].xp}, 2500 style ${panna.lines[3].xp}`);
+  const last = match(g, 'pickup_lastman', { ...WIN(3, 2, 1, 1), style: 600 });
+  console.log(`Last Man Standing, 3-2: ${last.lines.map((l) => `${l.label} ${l.xp}`).join(' | ')}`);
+  check(last.lines[0].label === 'Last Man Standing won', 'the rules come from the fixture when the result does not name them');
+  const odd = match(g, 'pickup', { ...WIN(5, 3, 0, 0), rules: 'toString' as MatchRules });
+  check(odd.lines[0].label === LABELS.win.pickup, 'unknown rules count as an ordinary match');
 }
 
 section('Minigame rules');
@@ -974,7 +1142,7 @@ for (const position of ['striker', 'playmaker', 'defender'] as Position[]) {
   mainRoute(a, TYPICAL);
   const b = newGame(`full ${position}`, position, favourites.slice(0, 3));
   b.quiet = true;
-  completionistRoute(b);
+  completionistRoute(b, SOME_TRICKS);
   const show = (g: Game): string => g.favourites.map((k) => `${k} ${START_ATTRIBUTES[position][k]} -> ${g.state.attributes[k]}`).join(', ');
   console.log(`${pad(position, 10)} main: level ${a.state.level} (${show(a)})   completionist: level ${b.state.level} (${show(b)})`);
   check(a.state.level === 7, `${position}: main story ends at level 7`);

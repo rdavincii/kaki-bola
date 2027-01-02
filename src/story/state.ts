@@ -47,9 +47,15 @@ export const FLAG = {
   ending: 'ending',
   /** Geng Besi have been beaten at least once. */
   besiBeaten: 'besiBeaten',
-  /** Prefix: the flavour line last heard from a character, e.g. h_kiah = "flats". */
+  /**
+   * Prefix: the flavour line last heard from a character, e.g. h_kiah = "flats". Also what is
+   * said only once: h_raju_stepover (a word about a move) and h_raju_tip_low (a tip) = "yes".
+   */
   heard: 'h_',
-  /** Prefix: a full pitch has been heard once, so the short one is used from now on, e.g. m_adi. */
+  /**
+   * Prefix: a full pitch has been heard once, so the short one is used from now on, e.g. m_adi.
+   * m_pickup is Zul's menu, m_<fixture id> his explanation of a game with its own rules.
+   */
   met: 'm_',
 } as const;
 

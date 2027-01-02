@@ -10,7 +10,7 @@ import { createAudio } from '../../src/audio';
 import { BEDS as BED_PLANS, createBed, killBed } from '../../src/audio/ambience';
 import { SFX } from '../../src/audio/sfx';
 import { makeNoiseBuffer } from '../../src/audio/synth';
-import { MCtx, SR, clock, fire, installPage, makeGame, measure, render, tickMicrotasks } from './webaudio';
+import { MCtx, SR, clock, fft, fire, installPage, makeGame, measure, render, tickMicrotasks } from './webaudio';
 
 /* ------------------------------------------------------------------ */
 /* Test bench                                                          */
@@ -25,6 +25,113 @@ function ok(cond: boolean, what: string): void {
 const fmt = (v: number, d = 3): string => v.toFixed(d);
 const hzs = (v: number): string => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`);
 const SFX_IDS = Object.keys(SFX) as SfxId[];
+
+/* Closer looks at one rendered sound. */
+
+/** RMS between two moments. */
+function level(x: Float32Array, from: number, to: number): number {
+  let sq = 0;
+  const a = Math.round(from * SR);
+  const b = Math.min(x.length, Math.round(to * SR));
+  for (let i = a; i < b; i++) sq += x[i] * x[i];
+  return Math.sqrt(sq / Math.max(1, b - a));
+}
+
+/**
+ * Clicks at the ends: the highest sample of the first millisecond as a part of the peak, and the
+ * biggest jump between two samples from the moment the sound has died away to the end.
+ */
+function edge(x: Float32Array): { start: number; end: number } {
+  let peak = 0;
+  for (const v of x) peak = Math.max(peak, Math.abs(v));
+  let first = 0;
+  while (first < x.length && x[first] === 0) first++;
+  let start = 0;
+  for (let i = first; i < first + SR / 1000; i++) start = Math.max(start, Math.abs(x[i]) / peak);
+  let last = x.length - 1;
+  while (last > 0 && Math.abs(x[last]) < peak * 0.01) last--;
+  let end = 0;
+  for (let i = last + 1; i < x.length; i++) end = Math.max(end, Math.abs(x[i] - x[i - 1]));
+  return { start, end };
+}
+
+/** Power spectrum of a windowed piece, padded to fine lines. */
+function spectrum(x: Float32Array, from: number, dur: number): { power: Float64Array; step: number } {
+  const size = 1 << 16;
+  const re = new Float64Array(size);
+  const im = new Float64Array(size);
+  const a = Math.round(from * SR);
+  const n = Math.round(dur * SR);
+  for (let i = 0; i < n; i++) re[i] = (x[a + i] ?? 0) * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / n));
+  fft(re, im);
+  const power = new Float64Array(size / 2);
+  for (let k = 0; k < power.length; k++) power[k] = re[k] * re[k] + im[k] * im[k];
+  return { power, step: SR / size };
+}
+
+/** The strongest line of a piece, Hz. */
+function strongest(x: Float32Array, from: number, dur: number): number {
+  const { power, step } = spectrum(x, from, dur);
+  let best = 0;
+  for (let k = 1; k < power.length; k++) if (power[k] > power[best]) best = k;
+  return best * step;
+}
+
+/**
+ * How far a group of voices slides in pitch between two moments: 1.2 = 20% higher. Followed
+ * in steps of 20 ms; each step is the stretch that lays one spectrum best over the one before.
+ */
+function slide(x: Float32Array, from: number, to: number): number {
+  const line = (s: { power: Float64Array; step: number }, f: number): number => Math.sqrt(s.power[Math.round(f / s.step)]);
+  const win = 0.07;
+  let whole = 1;
+  let prev = spectrum(x, from - win / 2, win);
+  for (let at = from + 0.02; at <= to + 1e-6; at += 0.02) {
+    const here = spectrum(x, at - win / 2, win);
+    let best = 1;
+    let bestScore = -1;
+    for (let r = 0.9; r <= 1.1; r += 0.0025) {
+      let ab = 0;
+      let aa = 0;
+      let bb = 0;
+      for (let f = 130; f < 1100; f *= 1.004) {
+        const a = line(prev, f);
+        const b = line(here, f * r);
+        ab += a * b;
+        aa += a * a;
+        bb += b * b;
+      }
+      const score = ab / Math.sqrt(aa * bb + 1e-30);
+      if (score > bestScore) {
+        bestScore = score;
+        best = r;
+      }
+    }
+    whole *= best;
+    prev = here;
+  }
+  return whole;
+}
+
+/**
+ * Noise against tone: the geometric over the arithmetic mean of the spectrum between 200 Hz and
+ * 3 kHz over 90 ms at the loudest moment. Steady notes give nearly 0, static gives more than 0.3.
+ */
+function noisiness(x: Float32Array): number {
+  let at = 0;
+  for (let t = 0; t + 0.09 < x.length / SR; t += 0.01) if (level(x, t, t + 0.09) > level(x, at, at + 0.09)) at = t;
+  const { power, step } = spectrum(x, at, 0.09);
+  let log = 0;
+  let sum = 0;
+  let n = 0;
+  for (let f = 200; f < 3000; f += 12) {
+    const p = power[Math.round(f / step)] + 1e-12;
+    log += Math.log(p);
+    sum += p;
+    n++;
+  }
+  return Math.exp(log / n) / (sum / n);
+}
 /** As in index.ts: the beds are measured before it, and judged after it. */
 const AMBIENCE_GAIN = 0.65;
 const BEDS: AmbienceId[] = ['town', 'match', 'menu'];
@@ -130,7 +237,82 @@ async function main(): Promise<void> {
     rows.push(row);
     console.log(row);
   }
-  ok(rows.length === 22, `22 effects (got ${rows.length})`);
+  ok(rows.length === 25, `25 effects (got ${rows.length})`);
+
+  /* ---- 4b. The sounds of street style, looked at closer ---- */
+  console.log('4b. beat, juggle and bank (eight plays each: the range seen)');
+  {
+    const take = (id: SfxId, seconds: number): Float32Array => {
+      render(ac, sfxBus, 1.2);
+      audio.play(id);
+      return render(ac, sfxBus, seconds);
+    };
+    const range = (v: number[], d = 3): string => `${fmt(Math.min(...v), d)}..${fmt(Math.max(...v), d)}`;
+    const loudOf = (id: SfxId): number => {
+      let sum = 0;
+      for (let i = 0; i < 4; i++) sum += measure(take(id, 1.9)).loud;
+      return sum / 4;
+    };
+    const ref = { kick: loudOf('kick'), pass: loudOf('pass'), goal: loudOf('goal'), xp: loudOf('xp'), collect: loudOf('collect'), success: loudOf('success'), crowd_cheer: loudOf('crowd_cheer'), step: loudOf('step') };
+    const loud: Record<string, number> = {};
+    for (const id of ['beat', 'juggle', 'bank'] as SfxId[]) {
+      const runs = Array.from({ length: 8 }, () => take(id, 1.2));
+      const stats = runs.map(measure);
+      loud[id] = stats.reduce((a, s) => a + s.loud, 0) / stats.length;
+      const edges = runs.map(edge);
+      console.log(
+        `   ${id.padEnd(7)} peak ${range(stats.map((s) => s.peak))}  loud30 ${range(stats.map((s) => s.loud))}  length ${range(stats.map((s) => s.length), 2)} s  ` +
+          `50% ${range(stats.map((s) => s.f50), 0)} Hz  95% ${range(stats.map((s) => s.f95), 0)} Hz`,
+      );
+      console.log(
+        `   ${''.padEnd(7)} first ms ${range(edges.map((e) => e.start))} of the peak, last jump ${range(edges.map((e) => e.end), 5)}, hiss between the harmonics ${range(runs.map(noisiness))}`,
+      );
+      ok(edges.every((e) => e.start < 0.4), `${id}: no click at the start`);
+      ok(edges.every((e) => e.end < 0.002), `${id}: no click at the end`);
+      ok(stats.every((s) => s.peak < 0.5), `${id}: far from clipping`);
+      if (id === 'beat') {
+        ok(stats.every((s) => s.length >= 0.5 && s.length <= 0.7), 'beat: 0.5 to 0.7 s long');
+        ok(stats.every((s) => s.f50 < 700 && s.f95 < 1500), 'beat: warm, nothing sharp in it');
+        const rise = runs.map((x) => slide(x, 0.07, 0.27));
+        const fall = runs.map((x) => slide(x, 0.31, 0.55));
+        console.log(`   ${''.padEnd(7)} pitch: x${range(rise, 2)} on the way up, x${range(fall, 2)} on the way down`);
+        ok(rise.every((r) => r > 1.08) && fall.every((r) => r < 0.92), 'beat: rises, then falls');
+        const shape = runs.map((x) => [level(x, 0, 0.1), level(x, 0.2, 0.3), level(x, 0.5, 0.6)]);
+        ok(shape.every(([a, b, c]) => b > a && b > c * 1.5), 'beat: swells and dies away');
+      }
+      if (id === 'juggle') {
+        ok(stats.every((s) => s.length < 0.1), 'juggle: short');
+        ok(stats.every((s) => s.f05 > 200 && s.f95 < 800), 'juggle: round, and a phone can play it');
+        ok(new Set(stats.map((s) => s.f50.toFixed(1))).size > 2, 'juggle: the pitch varies');
+      }
+      if (id === 'bank') {
+        // The five notes, heard: the loudest line of each 60 ms.
+        const lines = runs.map((x) => [0, 1, 2, 3, 4].map((i) => strongest(x, i * 0.06 + 0.004, 0.052)));
+        const want = [783.99, 1046.5, 1318.5, 1568, 2093];
+        console.log(`   ${''.padEnd(7)} notes heard: ${lines[0].map((f) => Math.round(f)).join(', ')} Hz`);
+        ok(lines.every((l) => l.every((f, i) => Math.abs(f / want[i] - 1) < 0.03)), 'bank: five notes, each higher than the last');
+        ok(stats.every((s) => s.length < 0.65), 'bank: quick');
+      }
+    }
+    const db = (a: number, b: number): string => `${a > b ? '+' : ''}${(20 * Math.log10(a / b)).toFixed(1)} dB`;
+    console.log(`   beat against crowd_cheer ${db(loud.beat, ref.crowd_cheer)}, goal ${db(loud.beat, ref.goal)}, kick ${db(loud.beat, ref.kick)}`);
+    console.log(`   juggle against pass ${db(loud.juggle, ref.pass)}, kick ${db(loud.juggle, ref.kick)}, step ${db(loud.juggle, ref.step)}`);
+    console.log(`   bank against collect ${db(loud.bank, ref.collect)}, success ${db(loud.bank, ref.success)}, xp ${db(loud.bank, ref.xp)}, goal ${db(loud.bank, ref.goal)}`);
+    ok(loud.beat < ref.crowd_cheer && loud.beat > ref.crowd_cheer * 0.5, 'beat: heard, but under a cheer');
+    ok(loud.juggle < ref.pass * 0.75 && loud.juggle > ref.step, 'juggle: between a footstep and a pass');
+    ok(loud.bank < ref.goal && loud.bank > ref.success * 0.7, 'bank: as loud as the other rewards, under the goal');
+    const cheerHiss = noisiness(take('crowd_cheer', 1.2));
+    const skillHiss = noisiness(take('skill', 1.2));
+    ok(noisiness(take('beat', 1.2)) < skillHiss * 0.25, 'beat: voices, not noise');
+    console.log(`   for comparison, hiss between the harmonics: crowd_cheer ${fmt(cheerHiss)}, skill (a noise sweep) ${fmt(skillHiss)}`);
+    // A goal in Panna Rules: sting, cheer, bank and a beat all within a moment.
+    render(ac, sfxBus, 1.2);
+    for (const id of ['goal', 'crowd_cheer', 'bank', 'beat'] as SfxId[]) audio.play(id);
+    const all = measure(render(ac, ac.destination, 2.2));
+    console.log(`   goal + crowd_cheer + bank + beat at the speakers: peak ${fmt(all.peak)}`);
+    ok(all.peak < 0.9, 'a goal with everything on top does not clip');
+    render(ac, sfxBus, 1.2);
+  }
 
   /* ---- 5. Options ---- */
   console.log('5. volume and pitch');
@@ -201,7 +383,7 @@ async function main(): Promise<void> {
     // Replaced voices take 50 ms to fade and unplug.
     const head = render(ac, master, 0.07);
     ok(feeding() <= 12, `at most 12 voices feed the bus (saw ${feeding()})`);
-    console.log(`   all 22 at once -> ${feeding()} voices kept`);
+    console.log(`   all ${SFX_IDS.length} at once -> ${feeding()} voices kept`);
     const pre = measure(Float32Array.from([...head, ...render(ac, master, 0.5)]));
     console.log(`   pile-up before the limiter: peak ${fmt(pre.peak)}`);
     // Same pile-up again, heard after the soft clipper.

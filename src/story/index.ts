@@ -12,7 +12,7 @@
  *   interactions.ts  what each character does when talked to
  *   followups.ts     what happens after a match or a challenge
  *   director.ts      the verbs the quest code is written in
- *   smalltalk.ts     flavour lines that follow the story
+ *   smalltalk.ts     flavour lines that follow the story, and each character's tips
  *   cast.ts          speakers, extra characters, {token} filling
  *   text/            every word of dialogue and every label (data only)
  */

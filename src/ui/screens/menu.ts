@@ -20,7 +20,7 @@ import {
   icon,
   overall,
 } from '../dom';
-import { patternIcon } from '../guide';
+import { buildHolds, patternIcon } from '../guide';
 import type { Modal, Shell } from '../shell';
 
 const TABS: { id: MenuTab; label: string }[] = [
@@ -318,9 +318,10 @@ export function createMenu(shell: Shell, onChanged: () => void): Menu {
       el(
         'p',
         'kb-lede',
-        'Draw a pattern on the SKILL MOVE stick in a match. Every move you know is ready, and you can chain them. Up is the way you are running. Hold the stick still for the street stance, and draw from there. PASS lights up WALL near a wall: that one-two everybody knows.',
+        'Draw a pattern on the SKILL MOVE stick in a match. Every move you know is ready, and you can chain them. Up is the way you are running. These four everybody can do as well:',
       ),
     );
+    wrap.appendChild(buildHolds());
     const grid = el('div', 'kb-skills');
     for (const moveId of MOVE_IDS) {
       const move = MOVES[moveId];

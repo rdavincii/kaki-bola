@@ -7,7 +7,7 @@
  */
 import type { MinigameKind, SkillId } from '../core/contracts';
 import { RECRUITS } from '../data/cast';
-import { FIXTURES } from '../data/fixtures';
+import { FIXTURES, PICKUP_FIXTURES } from '../data/fixtures';
 import { SKILLS } from '../data/skills';
 import { fill } from './cast';
 import type { Director } from './director';
@@ -15,14 +15,14 @@ import { BALL_ID, skillsToLearn } from './entities';
 import {
   FINAL_FIXTURE,
   LADDER,
-  PICKUP_FIXTURE,
   RECRUIT_GOALS,
   XP,
   type Rung,
 } from './quests';
+import { recall } from './smalltalk';
 import { FLAG, RECRUITS_NEEDED, flagNum, flagOn, hasRecruit, stepIndex } from './state';
 import { MAIN } from './text/main';
-import { MATCH_TEXT, PICKUP } from './text/matches';
+import { MATCH_TEXT, PICKUP, PICKUP_GAMES } from './text/matches';
 import { FAVOUR, RECRUIT_TEXT } from './text/recruits';
 import { PRACTICE, RAJU_MENU, SKILL_TEXT } from './text/skills';
 import { LABELS } from './text/ui';
@@ -76,7 +76,7 @@ const faris: Handler = async (d) => {
   await d.chat('faris');
 };
 
-/** Uncle Raju: the mentor beats of the main line, and otherwise his two skills. */
+/** Uncle Raju: the mentor beats of the main line, and otherwise his tips and his two skills. */
 const raju: Handler = async (d) => {
   const step = d.step();
 
@@ -114,9 +114,10 @@ const raju: Handler = async (d) => {
     ...open.map((id) => fill(LABELS.choice.learn, { skill: SKILLS[id].name })),
     LABELS.choice.chat,
   ];
+  const told = await d.tip('raju');
   const pick = await d.ask(RAJU_MENU, choices);
   if (pick < open.length) await teach(d, open[pick]);
-  else await d.chat('raju');
+  else await d.chat('raju', told);
 };
 
 /** One of the three ladder opponents: small talk, then the match, then friendlies. */
@@ -222,7 +223,7 @@ async function teach(d: Director, id: SkillId): Promise<void> {
   const vars = { req: def.levelReq, goal: def.challenge.goal, skill: def.name };
 
   if (d.state.unlockedSkills.includes(id)) {
-    await d.say(text.learned, vars);
+    await d.say(recall(d.state, def.teacherId, text.learned), vars);
     return;
   }
   if (!d.ctx.progression.canLearnSkill(id)) {
@@ -248,10 +249,14 @@ async function teach(d: Director, id: SkillId): Promise<void> {
   });
 }
 
-/** Someone who teaches a single skill and has nothing else to offer. */
+/** Someone who teaches a single skill and has nothing else to offer but a tip. */
 function teacher(id: string): Handler {
   return async (d) => {
-    const skill = skillsToLearn(d.state, id)[0] ?? skillOf(id);
+    const told = await d.tip(id);
+    const open = skillsToLearn(d.state, id)[0];
+    // To someone who already knows the move, the tip was the whole conversation.
+    if (told && !open) return;
+    const skill = open ?? skillOf(id);
     if (skill) await teach(d, skill);
     else await d.chat(id);
   };
@@ -274,6 +279,7 @@ function host(id: keyof typeof PRACTICE, kind: MinigameKind): Handler {
     const free = choices.length;
     choices.push(text.free, LABELS.choice.notNow);
 
+    await d.tip(id);
     // Once a move is taught they greet the player as a student, by the latest one.
     const pick = await d.ask(taught ? SKILL_TEXT[taught].learned : text.open, choices);
     if (skill && pick === 0) {
@@ -286,19 +292,33 @@ function host(id: keyof typeof PRACTICE, kind: MinigameKind): Handler {
   };
 }
 
-/** Zul, the referee: pickup games once the player has a team and the court is free. */
+/**
+ * Zul, the referee: pickup games once the player has a team and the court is free. One
+ * choice picks the game and starts it. The first time, a game with its own rules is
+ * explained before it starts.
+ */
 const zul: Handler = async (d) => {
+  const mates = d.state.recruits.length;
   const courtFree = stepIndex(d.step()) >= stepIndex('recruit');
-  if (!courtFree || d.state.recruits.length < RECRUITS_NEEDED) {
+  const games = PICKUP_FIXTURES.filter((id) => FIXTURES[id] && FIXTURES[id].teamSize - 1 <= mates);
+  if (!courtFree || mates < RECRUITS_NEEDED || games.length === 0) {
     await d.chat('zul');
     return;
   }
-  const pick = await d.ask(PICKUP.offer, [PICKUP.go, LABELS.choice.notNow]);
-  if (pick !== 0) {
+
+  const again = PICKUP.again[d.state.stats.matches % PICKUP.again.length];
+  const choices = [...games.map((id) => FIXTURES[id].title), LABELS.choice.notNow];
+  const game = games[await d.offer('pickup', PICKUP.offer, again, choices)];
+  const explain = PICKUP_GAMES[game]?.explain;
+  let play = game !== undefined;
+  if (explain && !flagOn(d.state, FLAG.met + game)) {
+    play = (await d.offer(game, explain, explain, [PICKUP.go, LABELS.choice.notNow])) === 0;
+  }
+  if (!play) {
     await d.say(PICKUP.later);
     return;
   }
-  await d.startFixture(PICKUP_FIXTURE);
+  await d.startFixture(game);
 };
 
 /* ------------------------------------------------------------------ */

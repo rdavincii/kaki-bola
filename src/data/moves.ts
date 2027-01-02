@@ -15,8 +15,8 @@ export interface MoveDef {
   name: string;
   /** Known from the start, nobody teaches it. */
   basic: boolean;
-  /** 'stick' = a pattern on the SKILL MOVE stick. 'shoot' = a swipe on SHOOT. */
-  on: 'stick' | 'shoot';
+  /** 'stick' = a pattern on the SKILL MOVE stick. 'shoot' = done with SHOOT. 'flick' = starts with a swipe up on SPRINT. */
+  on: 'stick' | 'shoot' | 'flick';
   /** How to do it, as shown to the player. */
   how: string;
   desc: string;
@@ -64,8 +64,35 @@ export const MOVES: Record<MoveId, MoveDef> = {
     desc: 'Show them one way and leave the other.',
     cooldown: 3,
   },
+  flickup: {
+    id: 'flickup',
+    name: 'Flick Up',
+    basic: true,
+    on: 'flick',
+    how: 'Swipe up on SPRINT',
+    desc: 'Flick it up and keep it up. SHOOT is a volley now, with your back to goal an overhead kick.',
+    cooldown: 1.5,
+  },
+  airbeat: {
+    id: 'airbeat',
+    name: 'Over the Head',
+    basic: true,
+    on: 'flick',
+    how: 'Flick up, then push the joystick at a defender',
+    desc: 'The answer to shut legs: scoop it over them and collect it behind.',
+    cooldown: 3,
+  },
+  fakeshot: {
+    id: 'fakeshot',
+    name: 'Fake Shot',
+    basic: true,
+    on: 'shoot',
+    how: 'Near goal, pull the joystick back and tap SHOOT',
+    desc: 'They throw themselves at a shot that never comes. Leave the way the joystick points.',
+    cooldown: 3.5,
+  },
   stepover: taught('stepover', 'stick', 'Push up. Slide to a top corner to pick the side', 4),
-  nutmeg: { ...taught('nutmeg', 'stick', 'Tap when the stick says NUTMEG, or push up, then down', 5), prompted: true },
+  nutmeg: { ...taught('nutmeg', 'stick', 'Tap when the stick says NUTMEG. Not through shut legs', 5), prompted: true },
   roulette: taught('roulette', 'stick', 'Draw a circle', 5),
   rainbow: taught('rainbow', 'stick', 'Pull down, then flick up', 7),
   powershot: taught('powershot', 'shoot', 'Press SHOOT and swipe down', 8),

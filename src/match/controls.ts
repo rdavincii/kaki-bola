@@ -17,10 +17,16 @@
  *                     Skill   draw a pattern and let go (src/data/moves.ts); a plain tap = the
  *                             favourite move. Every known move is there, each with its own cooldown
  *                             When the stick lights up NUTMEG, a tap (or up, then down) is that
- *                             held still = street stance; a pattern from there works as always
+ *                             held still = street stance; a pattern from there works as always.
+ *                             Let go with the joystick pushed = a burst that way, or the nutmeg when it is lit
+ *                     Sprint  swipe up = flick the ball up and keep it up: the joystick pushed at a
+ *                             defender sends it over their head, Shoot is a volley, Sprint lets it down.
+ *                             The tag lights up in front of shut legs
+ *                     Shoot   near goal, joystick pulled back, a tap = fake shot
  *   Without the ball  Shoot   tackle
  *                     Pass    call for the ball ('player' mode) or switch player ('team' mode)
- *                     Skill   held = pressure: run at the ball without steering
+ *                     Skill   held = pressure: run at the ball without steering, and close to it stand
+ *                             in the way with the legs shut (the joystick steers then)
  *   Sprint            held = sprint
  */
 import type { ButtonConfig, ControlMode, GameContext, MatchHud, MoveId, SwipeDir } from '../core/contracts';
@@ -49,6 +55,16 @@ export const CONTROLS = {
   CHIP_RANGE: 8.5,
   /** Pressure runs at the spot this far on the goal side of a ball an opponent has. */
   PRESS_GOAL_SIDE: 0.35,
+  /** ...and closer than JOCKEY_DIST they stand this far off with the legs shut, until TACKLE. */
+  JOCKEY_DIST: 2.6,
+  JOCKEY_STAND: 1.15,
+  /** They have to be this much nearer the own goal than the ball for it. */
+  JOCKEY_SIDE: 0.15,
+  /** Fake shot: this close to goal, somebody this near, the stick pulled back this far, a tap shorter than this. */
+  FAKE_RANGE: 11,
+  FAKE_FOE: 4.5,
+  FAKE_PULL: 0.45,
+  FAKE_TAP: 0.25,
   /** The NUTMEG offer stays up this long after the moment has gone, so it does not flicker. */
   LIT_TIME: 0.25,
   /** The same for WALL on the Pass button. */
@@ -72,6 +88,7 @@ export const CONTROLS = {
 } as const;
 
 const NUTMEG = MOVE_IDS.indexOf('nutmeg');
+const FAKE = MOVE_IDS.indexOf('fakeshot');
 
 export interface MatchControls {
   /** Index into world.players of the player the user drives right now. */
@@ -123,6 +140,16 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
   /** The Pass button offers the one-two with the wall. */
   let wallOn = false;
   let wallFor = 0;
+  /** SPRINT offers the flick up over shut legs. */
+  let flickLit = false;
+  let flickFor = 0;
+  /** A tap on SHOOT is a fake right now; out of the air it is an overhead kick. */
+  let fakeOn = false;
+  let overhead = false;
+  /** SPRINT was swiped: it does not sprint again until the thumb has left it. */
+  let sprintSpent = false;
+  /** Standing in front of the carrier with the legs shut. */
+  let jockey = false;
   /** The skill stick is held still: the street stance, until it is let go. */
   let stance = false;
   let worn = false;
@@ -135,7 +162,8 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
     targetId: null,
     style: 'ground',
   };
-  const shootAction: { type: 'shoot'; power: number; aimZ: number; chip: boolean } = { type: 'shoot', power: 0, aimZ: 0, chip: false };
+  const shootAction: { type: 'shoot'; power: number; aimZ: number; chip: boolean; fake: boolean } = { type: 'shoot', power: 0, aimZ: 0, chip: false, fake: false };
+  const flickAction: { type: 'flick' } = { type: 'flick' };
   const tackleAction: { type: 'tackle' } = { type: 'tackle' };
   const skillAction: { type: 'skill'; id: MoveId; side: MoveSide } = { type: 'skill', id: 'lanechange', side: 0 };
   const chargeHud: Partial<MatchHud> = { charge: 0 };
@@ -154,6 +182,8 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
     drawing = false;
     stance = false;
     intent.stance = false;
+    jockey = false;
+    intent.jockey = false;
   }
 
   function queue(action: NonNullable<typeof intent.action>, keep: number = CONTROLS.BUFFER_TIME): void {
@@ -260,16 +290,29 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
     }
   }
 
+  /** Close to the carrier and between them and our goal: the legs shut, until they are past. */
+  function canJockey(me: SimPlayer): boolean {
+    if (ball.owner < 0 || players[ball.owner].team === 0) return false;
+    if (hyp(ball.x - me.x, ball.z - me.z) > CONTROLS.JOCKEY_DIST + (jockey ? 0.4 : 0)) return false;
+    return (ball.x - me.x) * world.attackSign[0] > CONTROLS.JOCKEY_SIDE;
+  }
+
   /** Pressure: where to run to close the ball down. */
   function pressTarget(): void {
     const me = players[controlled];
+    const shut = canJockey(me);
+    if (shut && !jockey) note('Legs shut: TACKLE when it is loose', true);
+    jockey = shut;
+    // In front of them the thumb may steer.
+    if (jockey && hyp(intent.moveX, intent.moveZ) > 0.4) return;
     let tx = ball.x + ball.vx * 0.2;
     let tz = ball.z + ball.vz * 0.2;
     if (ball.owner >= 0) {
       const ownX = -world.attackSign[0] * pitch.halfLength;
       const d = Math.max(0.5, hyp(ownX - tx, tz));
-      tx += ((ownX - tx) / d) * CONTROLS.PRESS_GOAL_SIDE;
-      tz += (-tz / d) * CONTROLS.PRESS_GOAL_SIDE;
+      const off = jockey ? CONTROLS.JOCKEY_STAND : CONTROLS.PRESS_GOAL_SIDE;
+      tx += ((ownX - tx) / d) * off;
+      tz += (-tz / d) * off;
     }
     const dx = tx - me.x;
     const dz = tz - me.z;
@@ -279,8 +322,9 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
       intent.moveZ = 0;
       return;
     }
-    intent.moveX = dx / d;
-    intent.moveZ = dz / d;
+    const k = jockey && d < 0.5 ? 2 : 1 / d;
+    intent.moveX = dx * k;
+    intent.moveZ = dz * k;
   }
 
   function reportCharge(): void {
@@ -438,6 +482,7 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
         shootAction.power = 0.5;
         shootAction.aimZ = chooseAim(me, sz);
         shootAction.chip = true;
+        shootAction.fake = false;
         queue(shootAction);
       }
       return true;
@@ -445,10 +490,38 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
     return doMove(me, dir === 'down' ? 'powershot' : 'curveshot', 0);
   }
 
+  /** Near goal with the stick pulled back and somebody there to fool: a tap on SHOOT only pretends. */
+  function canFake(me: SimPlayer, sx: number, sz: number): boolean {
+    if (!me.hasBall || me.juggling || me.activeSkill !== null || me.moveCooldown[FAKE] > 0) return false;
+    if (sx * world.attackSign[0] > -CONTROLS.FAKE_PULL || hyp(sx, sz) < CONTROLS.FAKE_PULL) return false;
+    if (hyp(world.attackSign[0] * pitch.halfLength - me.x, me.z) > CONTROLS.FAKE_RANGE) return false;
+    for (let i = 0; i < players.length; i++) {
+      const q = players[i];
+      if (q.team !== 0 && hyp(q.x - me.x, q.z - me.z) < CONTROLS.FAKE_FOE) return true;
+    }
+    return false;
+  }
+
+  /** Last Man Standing: whoever has walked off is nobody to drive or to pass to. */
+  function dropOut(): void {
+    for (let i = mine.length - 1; i >= 0; i--) if (mine[i].out) mine.splice(i, 1);
+    if (players[controlled].out && mine.length > 0) setControlled(players[userIndex].out ? mine[0].index : userIndex);
+  }
+
   function pushButtons(force: boolean): void {
     const me = players[controlled];
     const hasBall = me.hasBall;
-    const key = (((controlled * 2 + (hasBall ? 1 : 0)) * 2 + (me.winded ? 1 : 0)) * 2 + (lit ? 1 : 0)) * 2 + (wallOn ? 1 : 0);
+    const key =
+      controlled * 512 +
+      (hasBall ? 1 : 0) +
+      (me.winded ? 2 : 0) +
+      (lit ? 4 : 0) +
+      (wallOn ? 8 : 0) +
+      (flickLit ? 16 : 0) +
+      (me.juggling ? 32 : 0) +
+      (overhead ? 64 : 0) +
+      (fakeOn ? 128 : 0) +
+      (mine.length > 1 ? 256 : 0);
     if (!force && key === buttonKey) return;
     buttonKey = key;
     const cfg: ButtonConfig = {
@@ -458,9 +531,14 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
         enabled: hasBall || mine.length > 1,
         lit: wallOn,
       },
-      shoot: { label: hasBall ? 'Shoot' : 'Tackle', visible: true, enabled: true },
+      shoot: { label: !hasBall ? 'Tackle' : overhead ? 'Overhead' : me.juggling ? 'Volley' : fakeOn ? 'Fake' : 'Shoot', visible: true, enabled: true },
       skill: { label: lit ? 'Nutmeg' : hasBall ? 'Skill move' : 'Pressure', visible: true, enabled: true, stick: hasBall, lit },
-      sprint: { label: 'Sprint', visible: true, enabled: !me.winded },
+      sprint: {
+        label: me.juggling ? 'Let down' : 'Sprint',
+        visible: true,
+        enabled: !me.winded,
+        up: hasBall && !me.juggling ? { label: 'Flick', lit: flickLit } : null,
+      },
     };
     ctx.ui.configureButtons(cfg);
   }
@@ -492,6 +570,13 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
         wallFor = 0;
         stance = false;
         intent.stance = false;
+        flickLit = false;
+        flickFor = 0;
+        fakeOn = false;
+        overhead = false;
+        sprintSpent = false;
+        jockey = false;
+        intent.jockey = false;
         passTarget = -1;
         clearNote();
         reportCharge();
@@ -499,6 +584,7 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
         return;
       }
 
+      dropOut();
       chooseControlled(dt);
       const me = players[controlled];
 
@@ -507,7 +593,14 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
       const sz = -input.moveY;
       intent.moveX = sx;
       intent.moveZ = sz;
-      intent.sprint = input.button('sprint').down;
+      const sprint = input.button('sprint');
+      if (sprint.pressed || !sprint.down) sprintSpent = false;
+      if (sprint.swipe === 'up' && me.hasBall && !me.juggling) {
+        sprintSpent = true;
+        // A move that is nearly ready waits for its moment, like those of the skill stick.
+        if (announce(me, 'flickup')) queue(flickAction, CONTROLS.MOVE_BUFFER_TIME);
+      }
+      intent.sprint = sprint.down && !sprintSpent;
 
       if (intent.action !== null) {
         actionAge += dt;
@@ -518,12 +611,18 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
         }
       }
 
-      if (me.hasBall && knows(me, 'nutmeg') && me.activeSkill === null && me.moveCooldown[NUTMEG] <= 0 && sim.nutmegTarget(controlled, sx, sz, false) >= 0) {
+      if (me.hasBall && !me.juggling && knows(me, 'nutmeg') && me.activeSkill === null && me.moveCooldown[NUTMEG] <= 0 && sim.nutmegTarget(controlled, sx, sz, false) >= 0) {
         litFor = CONTROLS.LIT_TIME;
       } else if (litFor > 0) litFor = me.hasBall ? litFor - dt : 0;
       lit = litFor > 0;
 
-      if (me.hasBall && sim.wallPassOn(controlled, sx, sz)) wallFor = CONTROLS.WALL_LIT_TIME;
+      if (sim.flickOn(controlled, sx, sz)) flickFor = CONTROLS.LIT_TIME;
+      else if (flickFor > 0) flickFor = me.hasBall && !me.juggling ? flickFor - dt : 0;
+      flickLit = flickFor > 0;
+      fakeOn = canFake(me, sx, sz);
+      overhead = me.juggling && Math.sin(me.facing) * world.attackSign[0] < -0.2;
+
+      if (me.hasBall && !me.juggling && sim.wallPassOn(controlled, sx, sz)) wallFor = CONTROLS.WALL_LIT_TIME;
       else if (wallFor > 0) wallFor = me.hasBall ? wallFor - dt : 0;
       wallOn = wallFor > 0;
 
@@ -568,6 +667,8 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
             shootAction.power = CONTROLS.TAP_POWER + (1 - CONTROLS.TAP_POWER) * charge;
             shootAction.aimZ = chooseAim(me, sz);
             shootAction.chip = false;
+            shootAction.fake = fakeOn && shoot.heldTime < CONTROLS.FAKE_TAP;
+            if (shootAction.fake) note(MOVES.fakeshot.name, true);
             queue(shootAction);
             charging = false;
             charge = 0;
@@ -593,6 +694,8 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
           drawing = false;
           const id = patternMove(me);
           if (id !== null) doMove(me, id, read.side);
+          // Out of the stance at a defender with open legs: through them. (The sim bursts away otherwise.)
+          else if (stance && lit && skill.heldTime >= CONTROLS.STANCE_TAP && hyp(sx, sz) > 0.5) doMove(me, 'nutmeg', 0);
           // Letting go of the stance is not a tap, unless it was over before it began.
           else if (!stance || skill.heldTime < CONTROLS.STANCE_TAP) tapMove(me);
         } else if (pattern.count !== drawn) {
@@ -603,9 +706,10 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
         } else if (pattern.count === 0) {
           holdStill(me, skill.heldTime);
         }
-      } else if (skill.down && !me.hasBall) {
-        pressTarget();
       }
+      if (!drawing && skill.down && !me.hasBall) pressTarget();
+      else jockey = false;
+      intent.jockey = jockey;
       stance = stance && drawing;
       intent.stance = stance;
       if (noteFor > 0 && !drawing) {
@@ -627,12 +731,13 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
       sim.setHuman(-1);
       intent.action = null;
       intent.stance = false;
+      intent.jockey = false;
       // Hand the buttons back as we found them, for whichever scene comes next.
       ctx.ui.configureButtons({
         pass: { label: 'Pass', visible: true, enabled: true, cooldown: 0, lit: false },
         shoot: { label: 'Shoot', visible: true, enabled: true, cooldown: 0 },
         skill: { label: 'Skill move', visible: true, enabled: true, cooldown: 0, stick: true, note: null, lit: false },
-        sprint: { label: 'Sprint', visible: true, enabled: true, cooldown: 0 },
+        sprint: { label: 'Sprint', visible: true, enabled: true, cooldown: 0, up: null },
       });
       chargeHud.charge = 0;
       ctx.ui.setMatchHud(chargeHud);

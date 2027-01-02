@@ -167,6 +167,7 @@ async function boot(): Promise<void> {
         members: ctx.progression.buildTeam(fixture.teamSize),
       },
       away: { ...fixture.opponent, members: awayMembers },
+      rules: fixture.rules ?? 'goals',
       difficulty,
       ease: fixture.ease === undefined ? 0 : clamp(fixture.ease + EASE_PER_LOSS * (lossesInARow.get(fixture.id) ?? 0), 0, 1),
       targetGoals: fixture.targetGoals,

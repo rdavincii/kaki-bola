@@ -1,5 +1,5 @@
 /**
- * The three ladder matches, the pickup game, and the teammates' reactions.
+ * The three ladder matches, the pickup games, and the teammates' reactions.
  *
  * offer         the set-up, ends on a choice: `go` or "Not now"
  * again         the short set-up, every time after the first (a refusal, or a retry)
@@ -108,25 +108,82 @@ export const MATCH_TEXT: Record<string, MatchText> = {
   },
 };
 
-/** Pickup games at the kampung court, run by Zul the self-appointed referee. */
+/**
+ * Pickup games at the kampung court, run by Zul the self-appointed referee. `offer` and
+ * `again` end on the choice of game: one button per game, named after its fixture.
+ * `again` is used in turn, one per match played. The games themselves are in PICKUP_GAMES.
+ */
 export const PICKUP = {
-  offer: [
-    ['zul', 'Referee Zul, at your service! Budak Taman Sebelah are here and they want a game.'],
-    ['zul', "Just for fun, first to five. I'll be fair. Mostly."],
+  offer: [['zul', 'Referee Zul, at your service! The next taman is here, and today YOU pick the rules.']],
+  again: [
+    [['zul', "Pick a game, boss. I'll be fair. Mostly."]],
+    [['zul', "Which one? Referee's tip: hold PRESSURE close to the ball and nobody goes through your legs."]],
+    [['zul', "Which one? Referee's tip: ball in the air, you wait. When it comes down low, TACKLE."]],
   ],
   go: 'Jom main',
   later: [['zul', 'Okay. My whistle and I will wait.']],
-  /* One is picked each time, in turn. */
-  win: [
-    [['zul', "Full time! {team} wins! I'd give you a trophy, but I only have this whistle."]],
-    [['zul', "Full time! Another one for {team}. I'm running out of pages in my scorebook."]],
-    [['zul', 'Full time! {team} again! The other taman is asking for your autograph. I said five ringgit.']],
-  ],
-  lose: [
-    [['zul', 'Full time! The next taman takes it. Rematch any time, the referee is always free.']],
-    [['zul', 'Full time! Close one. The referee saw nothing wrong, and the referee sees everything.']],
-  ],
-} satisfies { offer: Script; go: string; later: Script; win: Script[]; lose: Script[] };
+} satisfies { offer: Script; again: Script[]; go: string; later: Script };
+
+/**
+ * One entry per fixture in PICKUP_FIXTURES.
+ *
+ * explain     how it is played, told once, ends on a choice: PICKUP.go or "Not now"
+ * win / lose  one is picked each time, in turn. A game can also end on time, so never say
+ *             how the score came about or, in Last Man Standing, that nobody is left.
+ */
+export interface PickupText {
+  explain?: Script;
+  win: Script[];
+  lose: Script[];
+}
+
+export const PICKUP_GAMES: Record<string, PickupText> = {
+  pickup: {
+    win: [
+      [['zul', "Full time! {team} wins! I'd give you a trophy, but I only have this whistle."]],
+      [['zul', "Full time! Another one for {team}. I'm running out of pages in my scorebook."]],
+      [['zul', 'Full time! {team} again! The other taman is asking for your autograph. I said five ringgit.']],
+    ],
+    lose: [
+      [['zul', 'Full time! The next taman takes it. Rematch any time, the referee is always free.']],
+      [['zul', 'Full time! Close one. The referee saw nothing wrong, and the referee sees everything.']],
+    ],
+  },
+
+  pickup_panna: {
+    explain: [
+      ['zul', 'Panna Rules, 2 lawan 2! Beat a player: 1 point, over the head: 2, through the legs: 3 and I scream.'],
+      ['zul', 'Points sleep in the bank until you score, then you get all, plus 1. If THEY score first, habis.'],
+    ],
+    win: [
+      [['zul', "Full time! {team} wins! I added up all those points in my head. Cikgu won't believe it."]],
+      [['zul', 'Full time! {team} takes it! The next taman is walking home with their legs shut, just in case.']],
+      [['zul', "Full time! {team} wins! Biggest bank robbery in this taman, and I'm the only witness."]],
+    ],
+    lose: [
+      [['zul', 'Full time! The next taman takes it. Points in the bank are not points yet, boss, so go and SCORE.']],
+      [['zul', 'Full time! They win. Next time hold PRESSURE close to the ball: legs shut, no three points for them.']],
+      [['zul', "Full time! Their bank was bigger today. Don't worry, ours opens again in two minutes."]],
+    ],
+  },
+
+  pickup_lastman: {
+    explain: [
+      ['zul', "Last Man Standing: score, and one of your team must walk off. That's the PRIZE, don't ask me why."],
+      ['zul', 'First side with nobody left wins. You stay till the end, boss, so the last goal is yours. Jangan malu.'],
+    ],
+    win: [
+      [['zul', "Full time! {team} wins by having fewer people. I'm the referee and I still find it suspicious."]],
+      [['zul', 'Full time! {team} wins! Some people rest, some people sweat. Thank you for sweating, boss.']],
+      [['zul', 'Full time! {team} wins! In my report I wrote: first to go home, first place.']],
+    ],
+    lose: [
+      [['zul', 'Full time! They got to sit down first. Drink some water, boss, then we go again.']],
+      [['zul', 'Full time! The next taman has fewer people left, so they win. Yes, I checked the rules twice.']],
+      [['zul', 'Full time! Too many {team} players still standing, so you lose. Only on my court, boss.']],
+    ],
+  },
+};
 
 /**
  * Lines for ['@mate', key]: spoken by the player's first starting teammate.

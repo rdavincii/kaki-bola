@@ -5,7 +5,8 @@
  * game state or the event bus; index.ts applies the lines. Every number comes from
  * balance.ts.
  */
-import type { FixtureDef, MatchResult, MinigameResult } from '../core/contracts';
+import type { FixtureDef, MatchResult, MatchRules, MinigameResult } from '../core/contracts';
+import { RULES } from '../data/rules';
 import { LABELS, MATCH, MINIGAME } from './balance';
 
 export interface AwardLine {
@@ -16,6 +17,18 @@ export interface AwardLine {
 /** A whole number of at least 0. Anything that is not a finite number counts as 0. */
 function count(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+}
+
+/** The rules the match was played by. Anything unknown counts as an ordinary match. */
+function rulesOf(result: MatchResult, fixture: FixtureDef | undefined): MatchRules {
+  const rules = result.rules ?? fixture?.rules ?? 'goals';
+  return Object.prototype.hasOwnProperty.call(RULES, rules) ? rules : 'goals';
+}
+
+/** What a number of style points is worth, as a share of the match's base XP. */
+export function styleShare(points: number): number {
+  const filled = Math.min(1, count(points) / MATCH.styleFull);
+  return MATCH.styleBonus * (1 - Math.pow(1 - filled, MATCH.styleCurve));
 }
 
 export interface MatchAwardInput {
@@ -31,6 +44,12 @@ export interface MatchAwardInput {
 /**
  * XP lines for a finished match. The first line is always the base line
  * (win, defeat, replay or forfeit); bonus lines follow.
+ *
+ * The scores in a result are goals, except in Panna Rules, where they are points. Points are
+ * only ever paid out by a goal, and a goal pays at least one, so a score of 0 means the same
+ * in every mode: that side never scored. Those are the only questions asked of the scores
+ * here. How many goals somebody scored comes from `playerGoals`, which counts goals in every
+ * mode.
  */
 export function matchLines(input: MatchAwardInput): AwardLine[] {
   const { result, fixture, level, alreadyWon } = input;
@@ -42,9 +61,11 @@ export function matchLines(input: MatchAwardInput): AwardLine[] {
   const xpLose = fixture ? fixture.xpLose : fallback.lose;
   const won = result.won === true;
   const replay = kind !== 'pickup' && alreadyWon;
+  const rules = rulesOf(result, fixture);
 
   let base = won ? xpWin : xpLose;
   let label = won ? (LABELS.win[kind] ?? LABELS.win.story) : LABELS.loss;
+  if (won && kind === 'pickup' && rules !== 'goals') label = LABELS.pickupRulesWin(rules);
   if (replay) {
     base *= MATCH.replayFactor;
     label = won ? LABELS.replayWin : LABELS.replayLoss;
@@ -82,6 +103,9 @@ export function matchLines(input: MatchAwardInput): AwardLine[] {
   if (won && count(result.goalsAgainst) === 0) {
     lines.push({ label: LABELS.cleanWin, xp: Math.max(1, Math.round(value * MATCH.cleanWinBonus)) });
   }
+  const style = count(result.style);
+  const styleXp = count(Math.round(value * styleShare(style)));
+  if (styleXp > 0) lines.push({ label: LABELS.style(style), xp: styleXp });
   return lines;
 }
 

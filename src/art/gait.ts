@@ -24,6 +24,16 @@ export const GAIT = {
   CYCLE_BALL: 0.85,
   /** ...and much shorter in the street stance, where one foot does all the walking. */
   CYCLE_CREEP: 0.62,
+  /**
+   * Legs shut (jockeying): short quick steps, each foot this far from the middle, and a low lift.
+   * Going sideways the two feet follow each other at once, so that the legs never open.
+   */
+  SHUT_CYCLE_BASE: 0.34,
+  SHUT_CYCLE_PER_SPEED: 0.13,
+  SHUT_STANCE: 0.36,
+  SHUT_WIDTH: 0.062,
+  SHUT_LIFT: 0.075,
+  SHUT_FOLLOW: 0.13,
   /** Never fewer cycles per second than this while moving. */
   CADENCE_MIN: 1.2,
   /** How far the body travels over a planted foot; it sets how long a foot stays down. */
@@ -111,13 +121,17 @@ export interface Foot {
   oy: number;
   oz: number;
   opitch: number;
+  /** The knee turned out round the line from hip to ankle, radians. Cleared every frame. */
+  splay: number;
+  /** That place may be reached this many times faster than a step allows: a strike. Cleared every frame. */
+  rush: number;
   held: boolean;
 }
 
 function makeFoot(): Foot {
   return {
     planted: true, x: 0, z: 0, yaw: 0, sx: 0, sz: 0, syaw: 0, sPitch: 0, u: 0, time: 0, aimed: false, ax: 0, az: 0,
-    age: 1, ex: 0, ey: 0, ez: 0, bx: 0, by: Y_ANKLE, bz: 0, pitch: 0, turn: 0, ow: 0, ox: 0, oy: 0, oz: 0, opitch: 0, held: false,
+    age: 1, ex: 0, ey: 0, ez: 0, bx: 0, by: Y_ANKLE, bz: 0, pitch: 0, turn: 0, ow: 0, ox: 0, oy: 0, oz: 0, opitch: 0, splay: 0, rush: 1, held: false,
   };
 }
 
@@ -142,11 +156,21 @@ export class Stride {
   ball = 0;
   /** Street stance: one foot is on the ball, the other takes small steps alone. 0..1. */
   creep = 0;
+  /** Jockeying: feet together, short quick steps. 0..1. */
+  shut = 0;
+  /**
+   * Steps in time with something else (the touches of a ball kept up): cycles per second, 0 = at
+   * the character's own pace, and where in the cycle the left foot should be now.
+   */
+  beat = 0;
+  beatPhase = 0;
   /** Braking hard to turn round: bring the next foot down in front at once. */
   planting = false;
   /** Distance between hip and the line of travel when standing. */
   hipX = 0.1;
 
+  /** Where the right foot is in its cycle when the left one lands. Half a cycle, but for a shuffle. */
+  private offset = 0.5;
   private placed = false;
   private px = 0;
   private pz = 0;
@@ -224,7 +248,7 @@ export class Stride {
     f.planted = true;
     f.age = 0;
     f.aimed = false;
-    this.phase = i === 0 ? 0 : 0.5;
+    this.phase = i === 0 ? 0 : 1 - this.offset;
   }
 
   /** A foot an action can use: the one in the air, else the one further behind. */
@@ -270,11 +294,22 @@ export class Stride {
     this.moving = v > (wasMoving ? GAIT.MOVE_OFF : GAIT.MOVE_ON);
 
     /* ---- the stride ---- */
-    const len = clamp(GAIT.CYCLE_BASE + GAIT.CYCLE_PER_SPEED * v, GAIT.CYCLE_MIN, GAIT.CYCLE_MAX) * (1 - (1 - GAIT.CYCLE_BALL) * this.ball) * (1 - (1 - GAIT.CYCLE_CREEP) * this.creep);
-    const share = clamp(GAIT.STANCE / len, GAIT.STANCE_SHARE_MIN, GAIT.STANCE_SHARE_MAX);
+    const shut = this.shut;
+    let len = clamp(GAIT.CYCLE_BASE + GAIT.CYCLE_PER_SPEED * v, GAIT.CYCLE_MIN, GAIT.CYCLE_MAX) * (1 - (1 - GAIT.CYCLE_BALL) * this.ball) * (1 - (1 - GAIT.CYCLE_CREEP) * this.creep);
+    len += (GAIT.SHUT_CYCLE_BASE + GAIT.SHUT_CYCLE_PER_SPEED * v - len) * shut;
+    if (this.beat > 0 && v > 0.1) len = v / this.beat;
+    const share = clamp((GAIT.STANCE + (GAIT.SHUT_STANCE - GAIT.STANCE) * shut) / len, GAIT.STANCE_SHARE_MIN, GAIT.STANCE_SHARE_MAX);
     this.share = share;
+    // Shuffling sideways the foot in front goes first and the other one closes up behind it.
+    const aside = v > 0.3 ? this.across / v : 0;
+    this.offset += (0.5 + shut * aside * (0.5 - GAIT.SHUT_FOLLOW) - this.offset) * (1 - Math.exp(-14 * dt));
+    const offset = this.offset;
     let rate = Math.max(v / len, GAIT.CADENCE_MIN);
-    if (this.touch >= 0 && this.moving) {
+    if (this.beat > 0) {
+      let err = this.beatPhase - this.phase;
+      err -= Math.round(err);
+      rate = this.beat * (1 + clamp(err * 1.8, -0.35, 0.35));
+    } else if (this.touch >= 0 && this.moving) {
       // Fall in with the dribble: the right foot comes through as the ball is touched.
       let err = frac(this.touch + 0.42) - this.phase;
       err -= Math.round(err);
@@ -285,7 +320,8 @@ export class Stride {
       // Set off with the foot that is further behind.
       const d0 = (feet[0].x - x) * vx + (feet[0].z - z) * vz;
       const d1 = (feet[1].x - x) * vx + (feet[1].z - z) * vz;
-      this.phase = d0 < d1 ? share : frac(share + 0.5);
+      const first = shut > 0.5 && Math.abs(aside) > 0.6 ? aside > 0 : d0 < d1;
+      this.phase = first ? share : frac(share - offset);
       this.armPhase = this.phase;
     }
     if (this.moving) {
@@ -300,12 +336,12 @@ export class Stride {
     const decel = v > 0.3 ? -(this.ax * vx + this.az * vz) / v : 0;
     let lead = v * stance * GAIT.LEAD;
     if (lead > GAIT.LEAD_MAX) lead = GAIT.LEAD_MAX;
-    lead += clamp((decel - 6) * GAIT.BRACE, 0, GAIT.BRACE_MAX);
+    lead += clamp((decel - 6) * GAIT.BRACE, 0, GAIT.BRACE_MAX) * (1 - 0.8 * shut);
     const lx = v > 0.05 ? (vx / v) * lead : 0;
     const lz = v > 0.05 ? (vz / v) * lead : 0;
     const run = smooth((v - 1.4) / 1.8);
     const sprint = smooth((v - 4.4) / 2.2);
-    const sideways = v > 0.3 ? Math.abs(this.across) / v : 0;
+    const sideways = Math.abs(aside);
     const footYaw = yaw + hipTurn;
     const settle = Math.exp(-GAIT.SETTLE * dt);
 
@@ -313,12 +349,13 @@ export class Stride {
       const f = feet[i];
       const other = feet[1 - i];
       const side = i === 0 ? 1 : -1;
-      const q = frac(this.phase + (i === 0 ? 0 : 0.5));
-      const width = side * (this.moving ? this.hipX * (1 - 0.45 * run) + 0.07 * sideways : this.hipX + 0.03);
+      const q = frac(this.phase + (i === 0 ? 0 : offset));
+      const open = this.moving ? this.hipX * (1 - 0.45 * run) + 0.07 * sideways : this.hipX + 0.03;
+      const width = side * (open + (GAIT.SHUT_WIDTH - open) * shut);
       /** Under the hip, where a standing foot belongs. */
       const nx = x + cos * width;
       const nz = z - sin * width;
-      const out = side * (this.moving ? 0.05 : 0.12);
+      const out = side * (this.moving ? 0.05 : 0.12) * (1 - shut);
 
       f.age += dt;
       if (f.ow > 0.4) {
@@ -333,7 +370,7 @@ export class Stride {
       } else if (f.held) {
         f.held = false;
         this.lift(f, 0);
-        f.u = 0.3;
+        f.u = this.beat > 0 ? 0.5 : 0.3;
         f.sPitch = f.opitch;
       }
 
@@ -349,12 +386,12 @@ export class Stride {
           else if (late) {
             this.lift(f, 0);
             // The stride follows the foot, unless the other one is still on its way.
-            if (other.planted || other.u > 0.5) this.phase = frac(share - (i === 0 ? 0 : 0.5));
+            if (other.planted || other.u > 0.5) this.phase = frac(share - (i === 0 ? 0 : offset));
           } else if (this.planting && other.planted && other.age < f.age && f.age > 0.05) {
             this.lift(f, 0.09);
           }
         } else if ((other.planted && other.age > 0.02) || (this.creep > 0.5 && other.held)) {
-          if (off > GAIT.IDLE_ERR || twist > GAIT.IDLE_TWIST) this.lift(f, GAIT.IDLE_STEP);
+          if (off > GAIT.IDLE_ERR * (1 - 0.75 * shut) || twist > GAIT.IDLE_TWIST) this.lift(f, GAIT.IDLE_STEP * (1 - 0.4 * shut));
         }
       }
 
@@ -381,9 +418,10 @@ export class Stride {
         f.z = gz;
         f.yaw = f.syaw + wrap(footYaw + out - f.syaw) * e;
         const arc = Math.sin(Math.PI * Math.min(1, f.u));
-        lifted = arc * (GAIT.LIFT_WALK + (GAIT.LIFT_SPRINT - GAIT.LIFT_WALK) * (run * 0.55 + sprint * 0.45)) * (f.time > 0 ? 0.6 : 1);
+        const high = GAIT.LIFT_WALK + (GAIT.LIFT_SPRINT - GAIT.LIFT_WALK) * (run * 0.55 + sprint * 0.45);
+        lifted = arc * (high + (GAIT.SHUT_LIFT - high) * shut) * (f.time > 0 ? 0.6 : 1);
         // Toe trails after push-off, then the boot levels out for the landing.
-        const trail = f.sPitch + (0.35 + 0.75 * run) * smooth(f.u / 0.35);
+        const trail = f.sPitch + (0.35 + 0.75 * run) * (1 - 0.6 * shut) * smooth(f.u / 0.35);
         const landing = this.moving ? -0.22 * (1 - run * 0.7) : 0;
         pitch = trail + (landing - trail) * smooth((f.u - 0.3) / 0.65);
         if (f.u >= 1) {
@@ -419,7 +457,7 @@ export class Stride {
         pitch += (f.opitch - pitch) * f.ow;
       }
       // A plan that changed between two frames must not show as a jump.
-      const step = dt * (9 + 2.6 * v);
+      const step = dt * (9 + 2.6 * v) * f.rush;
       const jx = f.bx - bx, jy = f.by - by, jz = f.bz - bz;
       const jumpLen = Math.sqrt(jx * jx + jy * jy + jz * jz);
       if (jumpLen > step + 0.03 && f.age > 0) {
@@ -448,6 +486,7 @@ export class Stride {
 const _hips = new THREE.Quaternion();
 const _inv = new THREE.Quaternion();
 const _leg = new THREE.Quaternion();
+const _thigh = new THREE.Quaternion();
 const _q = new THREE.Quaternion();
 const _euler = new THREE.Euler();
 const _d = new THREE.Vector3();
@@ -506,15 +545,24 @@ export function solveLegs(
     const back = -SHIN_LEN * Math.sin(knee);
     const roll = Math.asin(clamp(_d.x / Math.max(along, 1e-3), -0.9, 0.9));
     const pitch = wrap(Math.atan2(_d.z, _d.y) - Math.atan2(back, -along * Math.cos(roll)));
+    _thigh.setFromEuler(_euler.set(pitch, 0, roll));
     o[thigh[i]] = pitch;
     o[thigh[i] + 1] = 0;
     o[thigh[i] + 2] = roll * mirror;
+    if (f.splay !== 0) {
+      // Hip and ankle stay, the knee swings out between them.
+      _thigh.premultiply(_q.setFromAxisAngle(_d.multiplyScalar(1 / len), -mirror * f.splay));
+      _euler.setFromQuaternion(_thigh);
+      o[thigh[i]] = _euler.x;
+      o[thigh[i] + 1] = _euler.y * mirror;
+      o[thigh[i] + 2] = _euler.z * mirror;
+    }
     o[shin[i]] = knee;
     o[shin[i] + 1] = 0;
     o[shin[i] + 2] = 0;
 
     // The boot keeps its own pitch and heading whatever the leg does.
-    _leg.copy(_hips).multiply(_q.setFromEuler(_euler.set(pitch, 0, roll))).multiply(_q.setFromAxisAngle(AXIS_X, knee));
+    _leg.copy(_hips).multiply(_thigh).multiply(_q.setFromAxisAngle(AXIS_X, knee));
     _leg.invert();
     _leg.multiply(_q.setFromAxisAngle(AXIS_Y, clamp(f.turn, -1.2, 1.2))).multiply(_q.setFromAxisAngle(AXIS_X, f.pitch));
     _euler.setFromQuaternion(_leg);

@@ -116,6 +116,7 @@ const ICONS = {
     'M12 8.2l3.61 2.63-1.38 4.24H9.77l-1.38-4.24z',
   pass: 'M3 10.2h10.5V5.5L21.5 12l-8 6.5v-4.7H3z',
   talk: 'M4 4h16v11.5h-8.2L7 20v-4.5H4z',
+  person: 'M12 2.5a4.6 4.6 0 1 0 0 9.2 4.6 4.6 0 0 0 0-9.2zM3.5 21.5c0-5 3.6-8 8.5-8s8.5 3 8.5 8z',
 } as const;
 
 export type IconName = keyof typeof ICONS;

@@ -13,7 +13,7 @@
  * Times are seconds, frequencies are Hz before the caller's pitch.
  */
 import type { SfxId } from '../core/contracts';
-import { cheer, claps } from './people';
+import { cheer, claps, ooh } from './people';
 import {
   hiss,
   hz,
@@ -55,13 +55,16 @@ const B5 = 987.77;
 const C6 = 1046.5;
 const E6 = 1318.5;
 const GS6 = 1661.2;
+const G6 = 1568.0;
 const B6 = 1975.5;
+const C7 = 2093.0;
 const E7 = 2637.0;
 
 const GOAL_NOTES = [C5, E5, G5, C6];
 const FANFARE_RUN = [G4, C5, E5, G5];
 const FANFARE_CHORD = [C5, E5, G5, C6];
 const SUCCESS_NOTES = [D5, FS5, A5];
+const BANK_NOTES = [G5, C6, E6, G6, C7];
 const SPARKLE_NOTES = [E6, GS6, B6, E7];
 /** When one person claps during a cheer, seconds. Filled in anew for each person. */
 const CHEER_CLAPS = [0, 0, 0, 0, 0];
@@ -148,6 +151,20 @@ export const SFX: Record<SfxId, SfxDef> = {
       tone(v, 'sine', 420, 210, 0, 0.09, 0.28, 0.002);
       tone(v, 'triangle', 240, 150, 0, 0.06, 0.15, 0.002);
       hiss(v, 'lowpass', 1400, 1400, 0, 0, 0.02, 0.045, 0.001);
+    },
+  },
+
+  /**
+   * A ball kept in the air: a small round "pup" from the top of the foot. It comes twice a
+   * second for as long as somebody keeps the ball up, so it is soft, without any slap of noise.
+   */
+  juggle: {
+    gap: 0.12,
+    prio: 1,
+    vary: 0.07,
+    build(v) {
+      tone(v, 'sine', 370, 255, 0, 0.085, 0.11, 0.005);
+      tone(v, 'sine', 690, 500, 0, 0.035, 0.025, 0.004);
     },
   },
 
@@ -275,6 +292,16 @@ export const SFX: Record<SfxId, SfxDef> = {
     },
   },
 
+  /** Somebody was beaten one-on-one: the five people round the court go "ooh!". No noise in it. */
+  beat: {
+    gap: 0.6,
+    prio: 2,
+    vary: 0,
+    build(v) {
+      ooh(v, 5, 0, 0.66, 0.074);
+    },
+  },
+
   /* ---------------- rewards ---------------- */
 
   /** Bright two-note pickup: B5 then E6. */
@@ -286,6 +313,24 @@ export const SFX: Record<SfxId, SfxDef> = {
       tone(v, 'triangle', B5, B5, 0, 0.09, 0.2, 0.003);
       tone(v, 'triangle', E6, E6, 0.07, 0.3, 0.21, 0.003);
       tone(v, 'sine', E7, E7, 0.07, 0.2, 0.045, 0.003);
+    },
+  },
+
+  /**
+   * Panna Rules, the bank is paid out: five quick notes climbing C major like coins into a tin.
+   * It goes off with the goal sting, so it keeps to the same chord, an octave higher.
+   */
+  bank: {
+    gap: 0.3,
+    prio: 2,
+    vary: 0,
+    build(v) {
+      for (let i = 0; i < BANK_NOTES.length; i++) {
+        const f = BANK_NOTES[i];
+        const last = i === BANK_NOTES.length - 1;
+        tone(v, 'triangle', f, f, i * 0.06, last ? 0.34 : 0.12, 0.17 - i * 0.008, 0.003);
+      }
+      tone(v, 'sine', C6, C6, 0.24, 0.3, 0.05, 0.004);
     },
   },
 

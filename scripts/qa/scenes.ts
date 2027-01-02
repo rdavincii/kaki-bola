@@ -13,9 +13,10 @@
  * high quality only).
  */
 import * as THREE from 'three';
-import type { ButtonConfig, ButtonId, ButtonState, CharacterRig, GameScene, MatchResult, MatchSetup, MinigameParams, MinigameResult, RoamParams } from '../../src/core/contracts';
+import type { ButtonConfig, ButtonId, ButtonState, CharacterRig, GameScene, MatchResult, MatchSetup, MinigameParams, MinigameResult, RoamParams, SkillId, SwipeDir } from '../../src/core/contracts';
 import { SPOTS, type SpotId } from '../../src/data/locations';
-import { SKILLS, SKILL_IDS } from '../../src/data/skills';
+import { createPatternReader } from '../../src/core/gesture';
+import { SKILL_IDS } from '../../src/data/skills';
 import { createArt } from '../../src/art';
 import { characterGeometryCount } from '../../src/art/characterGeometry';
 import { createRoamScene } from '../../src/world';
@@ -37,13 +38,25 @@ const finding = (msg: string): void => {
 
 const ASPECT = 19.5 / 9;
 const buttons: Record<ButtonId, ButtonState> = {
-  pass: { down: false, pressed: false, released: false, heldTime: 0 },
-  shoot: { down: false, pressed: false, released: false, heldTime: 0 },
-  skill: { down: false, pressed: false, released: false, heldTime: 0 },
-  sprint: { down: false, pressed: false, released: false, heldTime: 0 },
-  interact: { down: false, pressed: false, released: false, heldTime: 0 },
+  pass: { down: false, pressed: false, released: false, heldTime: 0, swipe: null },
+  shoot: { down: false, pressed: false, released: false, heldTime: 0, swipe: null },
+  skill: { down: false, pressed: false, released: false, heldTime: 0, swipe: null },
+  sprint: { down: false, pressed: false, released: false, heldTime: 0, swipe: null },
+  interact: { down: false, pressed: false, released: false, heldTime: 0, swipe: null },
 };
-const input = { moveX: 0, moveY: 0, lookX: 0, button: (id: ButtonId) => buttons[id], setMove() {}, setButton() {}, addLook() {} };
+const pattern = createPatternReader();
+const input = {
+  moveX: 0, moveY: 0, lookX: 0, skillPattern: pattern, button: (id: ButtonId) => buttons[id],
+  setMove() {}, setButton() {}, setSwipe() {}, moveSkillStick() {}, addLook() {},
+};
+/** How each taught move that works from the kickoff is drawn. The nutmeg needs a defender: scripts/match/nutmeg.ts. */
+const DRAWN: Partial<Record<SkillId, [number, number][] | SwipeDir>> = {
+  stepover: [[0, 1]],
+  roulette: Array.from({ length: 12 }, (_, i): [number, number] => [Math.sin((i * Math.PI) / 6), Math.cos((i * Math.PI) / 6)]),
+  rainbow: [[0, -1], [0, 1]],
+  powershot: 'down',
+  curveshot: 'left',
+};
 
 interface Rig {
   blocking: boolean;
@@ -598,42 +611,49 @@ async function matchPart(): Promise<void> {
     g.events.emit('scene:entered', { id: 'match' });
   };
 
-  /* Skill button: each of the five, equipped, from the kickoff. */
+  /* Every taught move, with its own pattern or swipe, from the first time the user has the ball. */
   for (const id of SKILL_IDS) {
     g.progression.unlockSkill(id);
-    g.progression.equipSkill(id);
+    const drawn = DRAWN[id];
+    if (!drawn) continue;
     const setup = await setupFor('pickup');
     const me = setup.home.members[0];
     try {
       start(setup);
-      // Wait for the kickoff whistle (play is live), then for the button to be ready.
+      const button = typeof drawn === 'string' ? buttons.shoot : buttons.skill;
+      const hasBall = (): boolean => rig.sfx.includes('whistle') && rig.cfg.shoot?.label === 'Shoot';
       let t = 0;
-      while (t < 12 && !(rig.sfx.includes('whistle') && rig.cfg.skill?.enabled)) {
+      while (t < 40 && !hasBall()) {
         frame(match as GameScene<never>);
         t += 1 / 60;
       }
-      const ready = rig.sfx.includes('whistle') && !!rig.cfg.skill?.enabled;
-      const label = rig.cfg.skill?.label;
-      const visible = rig.cfg.skill?.visible;
+      const ready = hasBall();
       rig.sfx.length = 0;
-      buttons.skill.pressed = true;
-      buttons.skill.down = true;
+      button.pressed = true;
+      button.down = true;
+      pattern.begin();
       frame(match as GameScene<never>);
-      buttons.skill.down = false;
-      buttons.skill.released = true;
-      for (let i = 0; i < 100; i++) frame(match as GameScene<never>);
+      button.pressed = false;
+      if (typeof drawn === 'string') button.swipe = drawn;
+      else for (const [x, y] of drawn) pattern.add(x, y);
+      frame(match as GameScene<never>);
+      button.swipe = null;
+      button.down = false;
+      button.released = true;
+      frame(match as GameScene<never>);
+      button.released = false;
+      for (let i = 0; i < 60; i++) frame(match as GameScene<never>);
       const heard = [...new Set(rig.sfx)].join(',');
-      const fired = rig.sfx.includes('skill') || ((id === 'powershot' || id === 'curveshot') && rig.sfx.includes('kick'));
-      line(`  ${id.padEnd(10)} member.skills=[${me.skills}] button "${label}" visible=${visible} ready after ${t.toFixed(1)}s=${ready}  sounds after press: ${heard || '-'}`);
-      if (me.skills[0] !== id) finding(`equipped skill ${id} is not first in the player's match skills: [${me.skills}]`);
-      if (label !== SKILLS[id].name || !visible) finding(`skill button for ${id} shows "${label}" visible=${visible}`);
-      if (!ready) finding(`skill button for ${id} never became ready with the ball at kickoff`);
-      else if (!fired) finding(`pressing Skill with ${id} equipped made no skill happen (sounds: ${heard || 'none'})`);
+      const fired = rig.sfx.includes(typeof drawn === 'string' ? 'kick' : 'skill');
+      line(`  ${id.padEnd(10)} on the ball after ${t.toFixed(1)}s=${ready}  sounds after it: ${heard || '-'}`);
+      if (!me.skills.includes(id)) finding(`learned skill ${id} is not among the player's match skills: [${me.skills}]`);
+      if (!ready) finding(`${id}: the user never had the ball in ${t.toFixed(0)} s`);
+      else if (!fired) finding(`drawing ${id} made no move happen (sounds: ${heard || 'none'})`);
       g.events.emit('match:forfeit', {});
       const r = rig.matchResults[rig.matchResults.length - 1];
       if (!r || !r.forfeited || r.won) finding(`forfeit did not report forfeited: ${JSON.stringify(r)}`);
     } catch (err) {
-      line(`  ${id}: the match scene threw (AI rewrite in progress?): ${String(err).slice(0, 240)}`);
+      finding(`${id}: the match scene threw: ${String(err).slice(0, 240)}`);
     }
     match.exit();
   }
@@ -681,7 +701,7 @@ async function matchPart(): Promise<void> {
         if (!sane || rig.matchResults.length !== 1) finding(`match ${fixtureId}: result ${JSON.stringify(r)} reported ${rig.matchResults.length} times`);
       }
     } catch (err) {
-      line(`  ${fixtureId}: the match scene threw (AI rewrite in progress?): ${String(err).slice(0, 240)}`);
+      finding(`${fixtureId}: the match scene threw: ${String(err).slice(0, 240)}`);
     }
     match.exit();
     const left = sceneTotals(match.scene);

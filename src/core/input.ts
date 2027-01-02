@@ -3,7 +3,7 @@
  * The keyboard is wired here for desktop testing:
  *   move WASD or arrows · pass J · shoot K or Space · sprint Shift
  *   skill moves: hold L, draw the pattern with the move keys, let go of L
- *   swipes: through ball U · chip or lob I · curve shot O · power shot P
+ *   swipes: through ball U · chip or lob I · curve shot O · power shot P · flick up H
  *   interact F or Enter · camera Q / E
  */
 import type { ButtonId, ButtonState, InputApi, SwipeDir } from './contracts';
@@ -28,6 +28,7 @@ const KEY_TO_SWIPE: Record<string, [ButtonId, SwipeDir]> = {
   KeyI: ['shoot', 'up'],
   KeyO: ['shoot', 'right'],
   KeyP: ['shoot', 'down'],
+  KeyH: ['sprint', 'up'],
 };
 
 const KEY_LOOK_SPEED = 2.2; // radians per second

@@ -41,7 +41,7 @@ export const ATTR_MAX = 99;
 export type ControlMode = 'player' | 'team';
 export type SkillId = 'stepover' | 'nutmeg' | 'roulette' | 'rainbow' | 'powershot' | 'curveshot';
 /** Moves every player can do from the start. */
-export type BasicMoveId = 'lanechange' | 'dragback' | 'feint';
+export type BasicMoveId = 'lanechange' | 'dragback' | 'feint' | 'flickup' | 'airbeat' | 'fakeshot';
 /** Everything a player can do on the ball. Patterns and names are in src/data/moves.ts. */
 export type MoveId = SkillId | BasicMoveId;
 export type SwipeDir = 'up' | 'down' | 'left' | 'right';
@@ -398,7 +398,28 @@ export interface RoamParams {
  * Looping animation states. 'stance' is the street stance: low and side-on, one sole on the ball
  * (call setBall every frame). The foot is the one on the ball's side, and the head looks the other way.
  */
-export type AnimState = 'idle' | 'walk' | 'run' | 'sprint' | 'stance' | 'talk' | 'cheer' | 'sad' | 'sit' | 'juggle';
+export type AnimState =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'sprint'
+  | 'stance'
+  /**
+   * Defending one-on-one: low, knees bent, legs shut so nothing goes between them, arms out, eyes
+   * on the ball. The character still moves, mostly sideways and backward, in short quick steps.
+   */
+  | 'jockey'
+  /**
+   * Keeping the ball up in a match, standing or at a slow jog. Call setBall every frame: the ball
+   * really rises and falls, `touch` runs 0..1 from one touch to the next, and a boot, or now and
+   * then a thigh, meets it at 0. ('juggle' is the loop of somebody doing it for fun in the town.)
+   */
+  | 'keepup'
+  | 'talk'
+  | 'cheer'
+  | 'sad'
+  | 'sit'
+  | 'juggle';
 /** One-shot animations. The rig returns to its looping state when one ends. */
 export type OneShot =
   | 'kick'
@@ -415,6 +436,18 @@ export type OneShot =
   | 'nutmegged'
   /** Sent the wrong way by a trick, still on their feet. */
   | 'stumble'
+  /** Toe under the ball and up it comes, out of the run. */
+  | 'flickup'
+  /** Out of the keepy-up: a scoop over the head of the one in front, and off after it. */
+  | 'airbeat'
+  /** The ball went over this one's head: the eyes follow it up and round, the feet are late. */
+  | 'lobbed'
+  /** A big shot that never comes: the swing stops over the ball and the body leaves to `side`. */
+  | 'fakeshot'
+  /** Struck out of the air, standing up. */
+  | 'volley'
+  /** Overhead kick with the back to goal. Takes the whole body, lands on the back, gets up. */
+  | 'overhead'
   | 'celebrate'
   | 'wave'
   | 'fall';
@@ -521,7 +554,13 @@ export type SfxId =
   | 'dialogue'
   | 'success'
   | 'fail'
-  | 'perfect';
+  | 'perfect'
+  /** Somebody was beaten one-on-one: the people round the court go "ooh!". */
+  | 'beat'
+  /** A soft touch of a ball kept in the air. Plays every half second: quiet and short. */
+  | 'juggle'
+  /** Panna Rules: the points in the bank are paid out. */
+  | 'bank';
 
 export type AmbienceId = 'town' | 'match' | 'menu';
 
@@ -557,6 +596,17 @@ export interface TeamSetup {
 
 export type FixtureKind = 'story' | 'duel' | 'pickup';
 
+/**
+ * What counts. Names and explanations: src/data/rules.ts.
+ * 'goals'    first to targetGoals goals.
+ * 'panna'    beating an opponent puts points in the bank: 1, over their head 2, through their legs 3.
+ *            A goal is worth 1 and pays out the bank of the side that scores; the other side
+ *            loses theirs. First to targetGoals POINTS. The scores in a result are points.
+ * 'lastman'  whoever scores leaves the pitch: the first side with nobody left wins. targetGoals is
+ *            the team size. The user's own character always stays to the end: a teammate goes instead.
+ */
+export type MatchRules = 'goals' | 'panna' | 'lastman';
+
 export interface FixtureDef {
   id: string;
   title: string;
@@ -567,6 +617,8 @@ export interface FixtureDef {
   /** Players per side. Duels are 1. */
   teamSize: 1 | 2 | 3;
   opponent: TeamSetup;
+  /** Default 'goals'. */
+  rules?: MatchRules;
   /** AI strength, 0 (beginner) to 1 (best). */
   difficulty: number;
   /**
@@ -591,6 +643,8 @@ export interface MatchSetup {
   /** The user's team. members[0] is the user's own character (isPlayer = true). */
   home: TeamSetup;
   away: TeamSetup;
+  /** Default 'goals'. */
+  rules?: MatchRules;
   difficulty: number;
   /** How much the away side goes easy on the user, 0 to 1. See FixtureDef.ease. */
   ease?: number;
@@ -609,6 +663,13 @@ export interface MatchResult {
   /** Goals and assists by the user's own character. */
   playerGoals: number;
   playerAssists: number;
+  /** Missing = 'goals'. */
+  rules?: MatchRules;
+  /** Style points the user earned (src/data/style.ts), and how often they beat somebody one-on-one. Missing = 0. */
+  style?: number;
+  beats?: number;
+  /** ...of which through the legs. */
+  pannas?: number;
   /** Seconds played. */
   duration: number;
 }
@@ -774,6 +835,14 @@ export interface MatchHud {
   charge: number;
   controlledName: string;
   hint: string | null;
+  /** Style points the user has earned so far. 0 hides the counter. */
+  style: number;
+  /** Panna Rules: points in each side's bank. null hides both. */
+  homeBank: number | null;
+  awayBank: number | null;
+  /** Last Man Standing: players each side still has on the pitch. null hides both. */
+  homeLeft: number | null;
+  awayLeft: number | null;
 }
 
 export interface MinigameHud {
@@ -803,6 +872,11 @@ export type ButtonConfig = Partial<
       note?: { text: string; ok: boolean } | null;
       /** Glows: now is the moment for what the label says. */
       lit?: boolean;
+      /**
+       * A small tag on the top edge of the button with an arrow: what a swipe up on it does.
+       * lit: it glows, now is the moment. null takes it away.
+       */
+      up?: { label: string; lit: boolean } | null;
     }
   >
 >;
@@ -839,6 +913,12 @@ export interface UiApi {
   toast(text: string, kind?: 'info' | 'good' | 'bad' | 'xp'): void;
   /** Big centre-screen text ("GOAL!"). Does not block play. Resolves when it has gone. */
   banner(title: string, sub?: string, seconds?: number): Promise<void>;
+  /**
+   * A short call-out for a trick, such as "PANNA! +300", at the side of the screen, clear of the
+   * ball and the buttons. size 0: a trick, 1: an opponent beaten, 2: something special. Several
+   * may come within a second: they stack, the newest stands out. Does not block play.
+   */
+  styleCall(text: string, points: number, size: 0 | 1 | 2): void;
   /** Screen fade. Resolves when finished. */
   fade(toBlack: boolean, seconds?: number): Promise<void>;
   openMenu(tab?: MenuTab): void;

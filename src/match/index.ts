@@ -12,11 +12,16 @@
 import * as THREE from 'three';
 import type { GameContext, GameScene, MatchHud, MatchResult, MatchSetup, SfxId } from '../core/contracts';
 import { clamp } from '../core/gfx';
+import { rulesGoal } from '../data/rules';
+import { STYLE } from '../data/style';
+import type { StyleId } from '../data/style';
 import { createAi } from './ai';
 import { createMatchControls } from './controls';
 import type { MatchControls } from './controls';
 import { TUNE, createMatchSim, pitchFor } from './sim';
 import type { MatchSim, SimEvent } from './sim';
+import { createStyleCounter } from './style';
+import type { StyleCounter } from './style';
 import { VIEW, createMatchView } from './view';
 import type { KitColors, MatchView } from './view';
 
@@ -42,11 +47,8 @@ const FLOW = {
   MATE_AI_MAX: 0.7,
   /** Kits closer than this (RGB distance) clash: the away side changes. */
   KIT_CLASH: 110,
-  /** How long NUTMEG! stays up, and how soon after it a goal still counts as its reward. */
-  NUTMEG_BANNER: 0.9,
-  NUTMEG_GOAL: 4,
-  /** ...and the smaller one for a wall pass that leaves an opponent behind. */
-  WALL_BANNER: 0.7,
+  /** A goal this soon after beating somebody is its reward. */
+  FANCY_GOAL: 4,
 } as const;
 
 /** One after the other at the start of a new player's first matches: these in the very first one... */
@@ -60,6 +62,14 @@ const STREET = [
   'PASS lights up WALL? Tap it: a one-two with the wall',
   'Hold SKILL MOVE still for the street stance, then roll the ball',
   ...BASICS,
+];
+
+/** ...and the one-on-one game in the third. */
+const ONE_ON_ONE = [
+  'Swipe up on SPRINT to flick it up, then push at a defender',
+  'Hold PRESSURE close to them: legs shut, nobody nutmegs you',
+  'Near goal, pull back and tap SHOOT: a fake shot',
+  ...STREET.slice(0, 2),
 ];
 
 const AWAY_ALTERNATES = [0xf5f5f5, 0x26263a, 0xffc21a, 0xe23d28, 0x3aa7e0];
@@ -86,6 +96,13 @@ function pickKits(home: number, away: number): KitColors {
   return { home, away: best };
 }
 
+/** A statistic of the user's whole side. */
+function sumOf(stat: readonly number[], players: readonly { team: 0 | 1; index: number }[]): number {
+  let sum = 0;
+  for (const p of players) if (p.team === 0) sum += stat[p.index] ?? 0;
+  return sum;
+}
+
 type Stage = 'waiting' | 'intro' | 'live' | 'over' | 'done';
 
 export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
@@ -108,9 +125,10 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
    * Running clocks. They live in an object, not in closure variables: V8 allocates a new
    * heap number on every write to a captured `let` that holds a float.
    */
-  const t = { stage: 0.5, wait: 0.5, acc: 0.5, clock: 0.5, lastBounce: -0.5, hint: 0.5, nutmeg: -99.5 };
-  /** Who did the last nutmeg (t.nutmeg), or -1. */
-  let nutmegBy = -1;
+  const t = { stage: 0.5, wait: 0.5, acc: 0.5, clock: 0.5, lastBounce: -0.5, hint: 0.5, beat: -99.5 };
+  /** What the user's last opponent was beaten with (at t.beat): 1, 2 over the head, 3 through the legs. */
+  let beatValue = 0;
+  let style: StyleCounter = createStyleCounter();
 
   /* What the HUD currently shows, so it is only told about changes. */
   let shownSeconds = -1;
@@ -124,6 +142,10 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
   const goldenPatch: Partial<MatchHud> = { goldenGoal: false };
   const scorePatch: Partial<MatchHud> = { homeScore: 0, awayScore: 0 };
   const hintPatch: Partial<MatchHud> = { hint: null };
+  const stylePatch: Partial<MatchHud> = { style: 0 };
+  const bankPatch: Partial<MatchHud> = { homeBank: null, awayBank: null };
+  const leftPatch: Partial<MatchHud> = { homeLeft: null, awayLeft: null };
+  let shownBank = -1;
   /** Which control lesson is on screen, -1 when there are none (left). */
   let lesson = -1;
   let lessons: readonly string[] = BASICS;
@@ -167,7 +189,27 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
       charge: 0,
       controlledName: me.name,
       hint: shownHint,
+      style: style.total,
+      homeBank: w.rules === 'panna' ? w.bank[0] : null,
+      awayBank: w.rules === 'panna' ? w.bank[1] : null,
+      homeLeft: w.rules === 'lastman' ? w.targetGoals - w.score[0] : null,
+      awayLeft: w.rules === 'lastman' ? w.targetGoals - w.score[1] : null,
     });
+    shownBank = w.bank[0] * 1000 + w.bank[1];
+  }
+
+  /** Was it the user's own doing? With the whole team in hand everything their side does is. */
+  function byUser(e: SimEvent): boolean {
+    return e.team === 0 && (e.player === userIndex || (controls !== null && setup?.controlMode === 'team' && setup.teamSize > 1));
+  }
+
+  /** Count a trick, and say so. */
+  function stylish(id: StyleId): void {
+    const points = style.add(id, t.clock);
+    if (points <= 0) return;
+    ctx.ui.styleCall(STYLE[id].call, points, STYLE[id].size);
+    stylePatch.style = style.total;
+    ctx.ui.setMatchHud(stylePatch);
   }
 
   /** Tell the HUD only what changed since the last frame. */
@@ -197,6 +239,15 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
       goldenPatch.goldenGoal = shownGolden;
       ctx.ui.setMatchHud(goldenPatch);
     }
+    if (w.rules === 'panna') {
+      const bank = w.bank[0] * 1000 + w.bank[1];
+      if (bank !== shownBank) {
+        shownBank = bank;
+        bankPatch.homeBank = w.bank[0];
+        bankPatch.awayBank = w.bank[1];
+        ctx.ui.setMatchHud(bankPatch);
+      }
+    }
   }
 
   function beginIntro(): void {
@@ -204,7 +255,7 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
     stage = 'intro';
     t.stage = 0;
     view.playIntro();
-    shownHint = `First to ${setup.targetGoals} wins`;
+    shownHint = setup.rules === 'panna' || setup.rules === 'lastman' ? rulesGoal(setup.rules, sim?.world.targetGoals ?? setup.targetGoals) : `First to ${setup.targetGoals} wins`;
     pushFullHud();
     controls.refresh();
     const versus = setup.teamSize === 1 ? `${setup.home.name} vs ${setup.away.name}` : `${setup.home.name}  vs  ${setup.away.name}`;
@@ -225,6 +276,10 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
       goalsAgainst: w.score[1],
       playerGoals: sim.stats.goals[userIndex] ?? 0,
       playerAssists: sim.stats.assists[userIndex] ?? 0,
+      rules: w.rules,
+      style: style.total,
+      beats: setup.controlMode === 'team' ? sumOf(sim.stats.beats, w.players) : (sim.stats.beats[userIndex] ?? 0),
+      pannas: setup.controlMode === 'team' ? sumOf(sim.stats.pannas, w.players) : (sim.stats.pannas[userIndex] ?? 0),
       duration: Math.round(sim.stats.playTime),
     };
     ctx.finishMatch(result).catch((err) => console.error('[match] finishMatch failed', err));
@@ -250,14 +305,24 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
     const scorer = e.player >= 0 ? w.players[e.player].name : 'Own goal';
     const assist = e.other >= 0 ? ` · assist ${w.players[e.other].name}` : '';
     const line = `${w.score[0]} - ${w.score[1]}`;
-    const megged = e.team === 0 && e.player === nutmegBy && t.clock - t.nutmeg < FLOW.NUTMEG_GOAL ? ' · after a nutmeg' : '';
+    const fancy = byUser(e) && t.clock - t.beat < FLOW.FANCY_GOAL;
+    const how = fancy && beatValue === 3 ? ' · after a nutmeg' : '';
+    // Panna Rules: what the goal paid out.
+    const paid = w.rules === 'panna' ? ` · +${e.value}` : '';
+    if (w.rules === 'lastman') {
+      leftPatch.homeLeft = w.targetGoals - w.score[0];
+      leftPatch.awayLeft = w.targetGoals - w.score[1];
+      ctx.ui.setMatchHud(leftPatch);
+    }
     if (e.team === 0) {
       sfx('goal');
       sfx('crowd_cheer');
-      banner('GOAL!', `${scorer}${assist}${megged}  ·  ${line}`, 2.0);
+      if (e.value > 1) sfx('bank');
+      if (fancy) stylish('fancyGoal');
+      banner('GOAL!', `${scorer}${assist}${how}${paid}  ·  ${line}`, 2.0);
     } else {
       sfx('concede');
-      banner(`${setup.away.name} score`, `${scorer}  ·  ${line}`, 2.0);
+      banner(`${setup.away.name} score`, `${scorer}${paid}  ·  ${line}`, 2.0);
     }
   }
 
@@ -279,6 +344,11 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
         break;
       case 'shot':
         sfx('kick', 0.7 + e.value * 0.3, e.skill === 'powershot' ? 0.78 : e.skill === 'curveshot' ? 1.12 : 1);
+        if (e.trick !== null && byUser(e)) {
+          stylish(e.trick);
+          t.beat = t.clock;
+          beatValue = 0;
+        }
         break;
       case 'trap':
         if (e.value > 0.35) sfx('pass', 0.3 + e.value * 0.3, 1.3);
@@ -304,21 +374,35 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
         break;
       case 'skill':
         sfx('skill');
+        if (e.skill !== null && byUser(e)) stylish(e.skill);
         break;
       case 'nutmeg':
+      case 'airbeat':
+        // The cheer waits until the ball is collected behind them: see 'beat'.
         sfx('skill');
-        sfx('crowd_cheer', 0.6, 1.1);
-        banner('NUTMEG!', `${sim.world.players[e.player].name}, through the legs`, FLOW.NUTMEG_BANNER);
-        if (e.team === 0) {
-          t.nutmeg = t.clock;
-          nutmegBy = e.player;
+        break;
+      case 'burst':
+        sfx('skill', 0.5, 1.25);
+        break;
+      case 'juggle':
+        sfx('juggle', 0.7);
+        break;
+      case 'beat':
+        sfx('beat', e.value >= 3 ? 1 : e.value === 2 ? 0.85 : 0.55);
+        if (e.value >= 3) sfx('crowd_cheer', 0.6, 1.1);
+        if (byUser(e)) {
+          stylish(e.value >= 3 ? 'panna' : e.value === 2 ? 'air' : 'beat');
+          t.beat = t.clock;
+          beatValue = e.value;
         }
+        break;
+      case 'out':
+        if (e.value > 0) setHint(`${sim.world.players[e.player].name} walks off: ${e.value} to go`);
         break;
       case 'wallPass':
         // Only one that went round somebody is worth a cheer.
         if (e.other < 0) break;
-        sfx('crowd_cheer', 0.3, 1.2);
-        banner('One-two!', `${sim.world.players[e.player].name} and the wall`, FLOW.WALL_BANNER);
+        if (byUser(e)) stylish('onetwo');
         break;
       case 'stun':
         if (e.value >= 1) sfx('tackle', 0.9, 0.7);
@@ -377,10 +461,13 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
         pitch: pitchFor(params.venue, teamSize),
         teamSize,
         targetGoals: params.targetGoals,
+        rules: params.rules,
         timeLimit: params.timeLimit,
         home: params.home,
         away: params.away,
       });
+      // Browser playtests stage their scenes with it (scripts/qa/browser-harness.js).
+      if (typeof window !== 'undefined' && import.meta.env && import.meta.env.DEV) (window as unknown as Record<string, unknown>).__kbMatch = sim;
       const mateLevel = clamp(params.difficulty + FLOW.MATE_AI_BONUS, FLOW.MATE_AI_MIN, FLOW.MATE_AI_MAX);
       sim.setBrain(0, createAi({ team: 0, difficulty: mateLevel }));
       sim.setBrain(1, createAi({ team: 1, difficulty: clamp(params.difficulty, 0, 1), ease: params.ease }));
@@ -398,11 +485,13 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
       finished = false;
       t.clock = 0;
       t.lastBounce = -1;
-      t.nutmeg = -99;
-      nutmegBy = -1;
+      t.beat = -99;
+      beatValue = 0;
+      style = createStyleCounter();
+      shownBank = -1;
       t.hint = 0;
       lesson = ctx.state.stats.matches < FLOW.TEACH_MATCHES ? 0 : -1;
-      lessons = ctx.state.stats.matches === 0 ? BASICS : STREET;
+      lessons = ctx.state.stats.matches === 0 ? BASICS : ctx.state.stats.matches === 1 ? STREET : ONE_ON_ONE;
       shownSeconds = -1;
       shownStamina = -1;
       shownControlled = -1;

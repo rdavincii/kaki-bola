@@ -28,7 +28,22 @@ writing anything.
   and a small challenge. Patterns and names: `src/data/moves.ts`.
 - **Nutmeg**: taught by Ijat. The stick lights up NUTMEG when a defender stands right, and a tap
   does it; up, then down also works. It waits up to 0.6 s for the moment, and costs nothing when
-  nobody is there. The AI never uses it.
+  nobody is there. Shut legs stop it. The AI uses it only in Panna Rules.
+- **One-on-one** (after FIFA Street): open legs lose to the nutmeg, shut legs to the ball over the
+  head, a ball in the air to a tackle when it is low. Everybody can do all of it from the start.
+  - Flick up: swipe up on SPRINT. The ball stays up for a few touches. The joystick pushed at a
+    defender sends it over their head, SHOOT is a volley, or an overhead kick with the back to goal,
+    SPRINT lets it down. The FLICK tag lights up in front of shut legs.
+  - Shut legs: PRESSURE held close to the carrier, goal-side. The joystick steers there. AI defenders
+    do it too, and remember the last trick played on them (`SHUT_LEGS`, `SHUT_LEARNT` in `ai.ts`).
+  - Fake shot: near goal, joystick pulled back, a tap on SHOOT. The button says FAKE.
+  - Burst: let go of the street stance with the joystick pushed.
+- **Style points**: every trick, and every opponent left behind with the ball kept, is called out and
+  paid in XP after the match. Values: `src/data/style.ts`. The same thing again within 12 s is worth
+  half. What counts as beating somebody: `BEAT_*` in `TUNE`.
+- **Street rules**: Zul also runs Panna Rules (2v2, points for beating people wait in a bank until the
+  side scores) and Last Man Standing (3v3, whoever scores walks off, the user last). Rules text:
+  `src/data/rules.ts`. Story matches keep the ordinary rules.
 - **Wall pass**: nobody has to learn it. Point the joystick at a wall under 3 m away with no teammate
   that way and Pass lights up WALL: the ball comes back off the wall about 3 m further on, behind
   an opponent in the way, and the passer runs to meet it. Defenders can cut it out. The AI never
@@ -43,6 +58,7 @@ writing anything.
   Passes, shots, calls and skills are layers over the run (`src/art/clips.ts`), never a standing
   pose. `npx tsx scripts/match/slide.ts` measures how much planted feet slide: keep it under
   0.4 m/s.
+  `npx tsx scripts/match/oneonone.ts` checks the one-on-one game and the street rules.
 - **Teammates**: four named recruits, each earned through a challenge. Two start.
 - **Matches**: 3v3, no goalkeeper, walls in play, no fouls, no offside. Sprint drains stamina.
   First to 5 goals or 4 minutes. Raised side camera. Controls follow the
@@ -52,7 +68,7 @@ writing anything.
   or "whole team" (you drive whoever is on the ball).
 - **Story**: lighthearted underdog story. A mentor (Uncle Raju), a rival crew (Geng Besi),
   three matches, a final, then the academy scout's invitation.
-- **Side activities**: juggling, target shooting, ten hidden old footballs, pickup games.
+- **Side activities**: juggling, target shooting, ten hidden old footballs, pickup games in three rule sets.
 - **Sound**: effects generated in code. No music, no audio files.
 - **Language**: English dialogue with light Malay slang.
 - **Tone**: warm, funny, hopeful. The player should feel their character growing.
@@ -111,6 +127,7 @@ Shared files to read (never edit):
 - `src/data/cast.ts`: every named character: look, stats, one-line personality.
 - `src/data/fixtures.ts`: every match. `src/data/skills.ts`: every taught skill.
 - `src/data/moves.ts`: every move and the thumb pattern that does it.
+- `src/data/rules.ts`: the ways to play a match. `src/data/style.ts`: what style points are given for.
 - `src/match/types.ts`: the match simulation contract.
 - `src/main.ts`: how modules are wired and the flows that cross departments
   (`go`, `startFixture`, `finishMatch`, `startMinigame`, `finishMinigame`).

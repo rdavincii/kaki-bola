@@ -9,7 +9,7 @@
  * pass     challenge beaten: teach the move
  * fail     challenge failed ({score}): always leave the door open
  * learned  afterwards. Uncle Raju says it once, as small talk. Kak Yana says it whenever
- *          she is asked. Abang Joe and Ijat use it as their greeting, and it then ends
+ *          she is asked, in turn with her tips (tips.ts). Abang Joe and Ijat use it as their greeting, and it then ends
  *          on the practice choice, so it should invite another go.
  */
 import type { SkillId } from '../../core/contracts';

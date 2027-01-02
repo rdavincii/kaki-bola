@@ -11,6 +11,8 @@
  *   route C  the bot again, stopping to chat, losing the final narrowly; then the late
  *            favour and friendlies
  *   route D  each recruit as the very first teammate
+ *   route E  Zul's three pickup games: the choice, the rules told once, every follow-up
+ *   tips     the one-on-one tips, told once each, also in a save from before they existed
  *   repair   saves with an unknown or stale step
  *
  * After every action it asserts there is an objective and at least one way forward.
@@ -36,7 +38,7 @@ import type {
 import { createEvents } from '../../src/core/events';
 import { defaultState } from '../../src/core/state';
 import { RECRUITS, RECRUIT_IDS } from '../../src/data/cast';
-import { FIXTURES, STORY_MATCH_ORDER } from '../../src/data/fixtures';
+import { FIXTURES, PICKUP_FIXTURES, STORY_MATCH_ORDER } from '../../src/data/fixtures';
 import { TOWN } from '../../src/data/locations';
 import { SKILLS, SKILL_IDS } from '../../src/data/skills';
 import { createStory } from '../../src/story';
@@ -45,9 +47,10 @@ import { FINAL_FIXTURE, LADDER, RECRUIT_GOALS } from '../../src/story/quests';
 import { STEPS, readStep, type Step } from '../../src/story/state';
 import { AINA, CREW, FLAVOUR } from '../../src/story/text/flavour';
 import { MAIN } from '../../src/story/text/main';
-import { MATCH_TEXT, MATE, PICKUP } from '../../src/story/text/matches';
+import { MATCH_TEXT, MATE, PICKUP, PICKUP_GAMES } from '../../src/story/text/matches';
 import { FAVOUR, RECRUIT_TEXT } from '../../src/story/text/recruits';
 import { PRACTICE, RAJU_MENU, SKILL_TEXT } from '../../src/story/text/skills';
+import { TIPS } from '../../src/story/text/tips';
 import type { Script } from '../../src/story/text/types';
 import { LABELS } from '../../src/story/text/ui';
 
@@ -100,9 +103,14 @@ function allScripts(): Array<[string, Script]> {
     }
   }
   add('PICKUP.offer', PICKUP.offer);
+  PICKUP.again.forEach((s, i) => add(`PICKUP.again.${i}`, s));
   add('PICKUP.later', PICKUP.later);
-  PICKUP.win.forEach((s, i) => add(`PICKUP.win.${i}`, s));
-  PICKUP.lose.forEach((s, i) => add(`PICKUP.lose.${i}`, s));
+  for (const [id, t] of Object.entries(PICKUP_GAMES)) {
+    add(`PICKUP_GAMES.${id}.explain`, t.explain);
+    t.win.forEach((s, i) => add(`PICKUP_GAMES.${id}.win.${i}`, s));
+    t.lose.forEach((s, i) => add(`PICKUP_GAMES.${id}.lose.${i}`, s));
+  }
+  for (const [id, tips] of Object.entries(TIPS)) for (const t of tips) add(`TIPS.${id}.${t.key}`, t.script);
   for (const [id, t] of Object.entries(SKILL_TEXT)) {
     for (const k of ['short', 'offer', 'again', 'later', 'pass', 'fail', 'learned'] as const) add(`SKILL.${id}.${k}`, t[k]);
   }
@@ -155,6 +163,15 @@ function lintAllText(): { scripts: number; boxes: number } {
   }
   for (const id of SKILL_IDS) if (!SKILL_TEXT[id]) problems.push(`SKILL_TEXT: no entry for ${id}`);
   for (const rung of LADDER) if (!MATCH_TEXT[rung.fixture]) problems.push(`MATCH_TEXT: no entry for ${rung.fixture}`);
+  for (const id of PICKUP_FIXTURES) {
+    const t = PICKUP_GAMES[id];
+    if (!t || t.win.length === 0 || t.lose.length === 0) problems.push(`PICKUP_GAMES: no follow-ups for ${id}`);
+    if ((FIXTURES[id].rules ?? 'goals') !== 'goals' && !t?.explain) problems.push(`PICKUP_GAMES.${id}: nobody explains the rules`);
+  }
+  for (const [id, tips] of Object.entries(TIPS)) {
+    if (new Set(tips.map((t) => t.key)).size !== tips.length) problems.push(`TIPS.${id}: two tips share a key`);
+    for (const t of tips) if (t.script.some(([who]) => who !== id)) problems.push(`TIPS.${id}.${t.key}: somebody else speaks`);
+  }
   for (const step of STEPS) {
     const o = LABELS.objective[step];
     if (!o) problems.push(`LABELS.objective: no entry for ${step}`);
@@ -467,7 +484,10 @@ class Game {
 
   /** Walk up to someone and press the button; then play whatever was started. */
   async act(id: string): Promise<void> {
+    const from = this.tape.texts.length;
     await this.story.interact(id);
+    const said = this.tape.texts.slice(from);
+    assert.equal(new Set(said).size, said.length, `${id} says the same thing twice in one conversation: ${said.join(' / ')}`);
     await this.play();
   }
 
@@ -1067,6 +1087,140 @@ async function routeD(): Promise<Tape[]> {
 }
 
 /* ------------------------------------------------------------------ */
+/* Route E: Zul's three games                                          */
+/* ------------------------------------------------------------------ */
+
+async function routeE(): Promise<Game> {
+  let g = await Game.fresh('Farid');
+  for (const id of ['faris', 'raju', 'adi', 'meiling']) await g.act(id);
+  assert.equal(g.step, 'team');
+
+  const menu = [...PICKUP_FIXTURES.map((id) => FIXTURES[id].title), LABELS.choice.notNow];
+  const shown = `    [ >${menu[0]}< | ${menu.slice(1).join(' | ')} ]`;
+  const played = (): number => g.tape.fixtures.length;
+  /** Talk to Zul and answer with `picks`; returns what was said, without the choices and the score. */
+  const talk = async (...picks: string[]): Promise<string[]> => {
+    const from = g.tape.texts.length;
+    g.picks = [...picks];
+    await g.act('zul');
+    assert.equal(g.picks.length, 0, 'E: every answer was asked for');
+    check(g, `E ${picks.join(', ')}`);
+    return g.tape.texts.slice(from);
+  };
+
+  /* The menu: the ordinary game first and "not now" last. One box, and the game starts. */
+  let before = played();
+  let said = await talk(menu[0]);
+  assert.ok(g.tape.lines.includes(shown), `E: the menu is ${menu.join(' | ')}`);
+  assert.equal(said[0], PICKUP.offer[0][1], 'E: the first time Zul introduces himself');
+  assert.equal(said.length, 1 + 1, 'E: the ordinary game needs no explanation (one box, one follow-up)');
+  assert.deepEqual(g.tape.fixtures.slice(before), ['pickup']);
+  before = played();
+  said = await talk(LABELS.choice.notNow);
+  assert.equal(said.length, 2, 'E: "not now" gets one box back');
+  assert.equal(played(), before, 'E: "not now" starts nothing');
+
+  for (const id of PICKUP_FIXTURES.slice(1)) {
+    const title = FIXTURES[id].title;
+    const text = PICKUP_GAMES[id];
+    const explain = text.explain!.map(([, line]) => line);
+
+    /* The rules come first, once, with a way out. A reload does not bring them back. */
+    before = played();
+    said = await talk(title, LABELS.choice.notNow);
+    assert.deepEqual(said.slice(1, 1 + explain.length), explain, `E: ${id} is explained the first time`);
+    assert.equal(played(), before, `E: ${id} can be refused after the explanation`);
+    g = await g.reload();
+    said = await talk(title);
+    assert.ok(!said.includes(explain[0]), `E: ${id} is explained once`);
+    assert.equal(said.length, 1 + 1, `E: ${id} then starts from the menu (one box, one follow-up)`);
+    assert.deepEqual(g.tape.fixtures.slice(before), [id]);
+
+    /* Every follow-up, and nothing after walking out. */
+    const ends = (pool: Script[]): string[] => pool.map(([[, line]]) => line.replace('{team}', g.state.teamName)).sort();
+    const heard: Record<'win' | 'lose', string[]> = { win: [], lose: [] };
+    for (const outcome of ['win', 'lose'] as const) {
+      for (let i = 0; i < text[outcome].length; i++) {
+        g.nextMatch = outcome === 'win' ? { won: true, gf: 3, ga: 1 } : { won: false, gf: 1, ga: 3 };
+        heard[outcome].push((await talk(title)).pop()!);
+      }
+      assert.deepEqual(heard[outcome].sort(), ends(text[outcome]), `E: ${id} has its own words after a ${outcome}`);
+    }
+    g.nextMatch = { won: false, gf: 1, ga: 2, forfeited: true };
+    assert.equal((await talk(title)).length, 1, `E: walking out of ${id} gets no comment`);
+    assert.equal(g.flag('pending'), undefined, `E: ${id} leaves nothing pending`);
+    assert.equal(g.step, 'team', `E: ${id} moves nothing`);
+  }
+
+  /* Said yes to the rules the first time: the game starts at once. */
+  g.state.story.flags = {};
+  g = await g.reload();
+  before = played();
+  await talk(FIXTURES.pickup_panna.title, PICKUP.go);
+  assert.deepEqual(g.tape.fixtures.slice(before), ['pickup_panna'], 'E: the explanation leads into the game');
+
+  console.log(`route E  ok  ${g.tape.fixtures.length} matches, ${PICKUP_FIXTURES.length} pickup games`);
+  return g;
+}
+
+/* ------------------------------------------------------------------ */
+/* Tips, in a finished save from before they existed                   */
+/* ------------------------------------------------------------------ */
+
+async function oldSave(): Promise<Game> {
+  const fresh = await Game.fresh('Lama');
+  const s = fresh.state;
+  s.story.step = 'free';
+  s.level = 12;
+  s.recruits = [...RECRUIT_IDS];
+  s.lineup = s.recruits.slice(0, 2);
+  s.unlockedSkills = [...SKILL_IDS];
+  s.completedFixtures = ['duel_adi', 'duel_yana', ...STORY_MATCH_ORDER, 'pickup'];
+  s.stats.matches = 30;
+  s.story.flags = { ending: 'win', besiBeaten: true, h_raju: 'free', h_raju_stepover: 'yes', h_raju_curveshot: 'yes', h_mak: 'free' };
+  const g = await fresh.reload();
+  check(g, 'old save');
+
+  for (const id of ['raju', 'yana']) {
+    for (const tip of TIPS[id]) {
+      assert.equal(g.marker(id), 'talk', `old save: ${id} has something new to say`);
+      const from = g.tape.texts.length;
+      await g.act(id);
+      assert.deepEqual(g.tape.texts.slice(from), tip.script.map(([, line]) => line), `old save: ${id} tells "${tip.key}" and nothing else`);
+    }
+    assert.equal(g.marker(id), null, `old save: ${id} has said it all`);
+    // After that the usual line and the tips take turns, one per match played.
+    const openers = new Set<string>();
+    for (let i = 0; i <= TIPS[id].length; i++) {
+      const from = g.tape.texts.length;
+      await g.act(id);
+      openers.add(g.tape.texts[from]);
+      assert.equal(g.marker(id), null, `old save: ${id} repeats without a talk marker`);
+      g.state.stats.matches++;
+    }
+    assert.equal(openers.size, TIPS[id].length + 1, `old save: ${id} repeats every tip`);
+  }
+
+  /* Ijat gives his before his menu, which then still works. */
+  g.picks = ['Free juggling'];
+  await g.act('ijat');
+  assert.ok(g.tape.texts.includes(TIPS.ijat[0].script[0][1]));
+  const from = g.tape.texts.length;
+  g.picks = [LABELS.choice.notNow];
+  await g.act('ijat');
+  assert.equal(g.tape.texts.length - from, 1, 'old save: the tip is not repeated in the menu');
+
+  g.picks = [FIXTURES.pickup_lastman.title, PICKUP.go];
+  await g.act('zul');
+  assert.deepEqual(g.tape.fixtures, ['pickup_lastman'], 'old save: the new games are open');
+  assert.equal(g.step, 'free');
+  await hearTheNews(g, 'old save');
+  check(g, 'old save end');
+  console.log('tips     ok  told once each, repeated on request, also in a finished save');
+  return g;
+}
+
+/* ------------------------------------------------------------------ */
 /* Saves this build does not recognise                                 */
 /* ------------------------------------------------------------------ */
 
@@ -1122,9 +1276,11 @@ async function main(): Promise<void> {
   const b = await routeB();
   const c = await routeC();
   const d = await routeD();
+  const e = await routeE();
+  const old = await oldSave();
   await repairs();
 
-  const cover = coverage([a.tape, b.tape, c.tape, ...d]);
+  const cover = coverage([a.tape, b.tape, c.tape, ...d, e.tape, old.tape]);
   console.log(`coverage     ${cover.total - cover.unseen.length}/${cover.total} lines of dialogue were spoken in at least one route`);
   if (cover.unseen.length > 0) console.log(`  never spoken: ${cover.unseen.join(', ')}`);
   assert.deepEqual(cover.unseen, [], 'every line that was written can be reached in play');
@@ -1132,7 +1288,7 @@ async function main(): Promise<void> {
   assert.deepEqual(logged, [], 'nothing was logged as an error');
   console.log(`checks       ${checks} times: an objective, a way forward, a clean entity list`);
   if (PRINT) {
-    for (const [name, g] of [['A', a], ['B', b], ['C', c]] as const) {
+    for (const [name, g] of [['A', a], ['B', b], ['C', c], ['E', e], ['old save', old]] as const) {
       console.log(`\n================ route ${name} ================`);
       console.log(g.tape.lines.join('\n'));
     }

@@ -16,8 +16,9 @@
  * All tuning numbers live in TUNE below.
  */
 import { BALL_RADIUS } from '../core/contracts';
-import type { Attributes, MoveId, Position, SkillId, VenueId } from '../core/contracts';
+import type { Attributes, MatchRules, MoveId, Position, SkillId, VenueId } from '../core/contracts';
 import { MOVES, MOVE_IDS, isBasicMove } from '../data/moves';
+import { PANNA_POINTS } from '../data/rules';
 import { SKILLS } from '../data/skills';
 import type { AiBrain, MBall, MPlayer, MatchWorld, PitchDims, PlayerAction, PlayerIntent } from './types';
 
@@ -310,6 +311,94 @@ export const TUNE = {
   STANCE_WORN: 2.5,
   STANCE_RECOVER: 0.5,
 
+  /**
+   * Let go of the stance with the stick pushed: a burst that way, if it was held this long and the
+   * shield was not worn out. Speed as a multiple of sprint speed.
+   */
+  BURST_HOLD: 0.22,
+  BURST_TIME: 0.38,
+  BURST_SPEED: 1.1,
+  BURST_ACCEL: 42,
+
+  /* ---- jockey: legs shut in front of a carrier ---- */
+  /** Only this close to them. Top speed, push and how fast the body turns after the ball. */
+  JOCKEY_RANGE: 3.6,
+  JOCKEY_SPEED: 3.6,
+  JOCKEY_ACCEL: 24,
+  JOCKEY_TURN_RATE: 6.5,
+  /** Added to the odds of a tackle that starts from it. */
+  JOCKEY_TACKLE: 0.06,
+  /** Feints and step-overs work this share as long on shut legs. */
+  JOCKEY_STUN: 0.6,
+
+  /* ---- the ball in the air: juggling, over the head, volleys ---- */
+  /** Upward speed of the flick off the ground, and of every touch after it. */
+  FLICK_VY: 5.6,
+  JUGGLE_VY: 4.9,
+  /** The boot meets the falling ball at this height. */
+  JUGGLE_LOW: 0.42,
+  /** Touches before it gets away and drops, at dribbling 0 and 99. */
+  JUGGLE_TOUCHES_MIN: 3,
+  JUGGLE_TOUCHES_MAX: 9,
+  JUGGLE_SPEED: 2.7,
+  JUGGLE_DIST: 0.4,
+  JUGGLE_RATE: 14,
+  /** Added to the odds of a tackle while the ball is above JUGGLE_HIGH, and below it. */
+  JUGGLE_HIGH: 0.85,
+  JUGGLE_HIGH_ODDS: -0.32,
+  JUGGLE_LOW_ODDS: 0.14,
+  /**
+   * Over the head: this long after the flick at the earliest, for a defender between NEAR and RANGE
+   * metres away within AIR_COS of the stick. The ball rises to AIR_APEX and lands AIR_BEYOND behind them.
+   */
+  AIR_READY: 0.2,
+  AIR_NEAR: 0.6,
+  AIR_RANGE: 2.2,
+  AIR_COS: 0.78,
+  AIR_APEX: 2.05,
+  /** The runner meets it at about this height. */
+  AIR_COLLECT: 0.5,
+  AIR_BEYOND: 1.5,
+  /** They stand this long; with the legs shut the feet are planted, and it takes longer. */
+  AIR_STUN: 0.75,
+  AIR_STUN_SHUT: 1.05,
+  AIR_NO_TOUCH: 1,
+  /** The FLICK UP tag lights for somebody with shut legs this close in front. */
+  AIR_LIT: 3.2,
+  /** Volley: pace and scatter against an ordinary shot, and the height it crosses the line at. */
+  VOLLEY_SPEED: 1.12,
+  VOLLEY_SCATTER: 1.15,
+  VOLLEY_END: 0.6,
+  /** With the goal this far behind (cosine) it is an overhead kick: from this height, and down on the back after it. */
+  OVERHEAD_COS: -0.15,
+  OVERHEAD_SCATTER: 1.3,
+  OVERHEAD_Y: 1.35,
+  OVERHEAD_DOWN: 0.85,
+
+  /* ---- fake shot ---- */
+  FAKE_TIME: 0.36,
+  /** The swing is held this long before the body leaves. */
+  FAKE_HOLD: 0.13,
+  FAKE_SPEED: 0.95,
+  FAKE_RANGE: 3.2,
+  FAKE_STUN: 0.42,
+
+  /* ---- beating somebody one-on-one ---- */
+  /** They stood in the way: this much nearer the goal, this close, no further to the side than ahead, and facing the ball... */
+  BEAT_AHEAD: 0.5,
+  BEAT_NEAR: 1.9,
+  BEAT_SIDE: 1,
+  /** ...and within BEAT_TIME seconds are this far behind, still this close, with the ball kept. */
+  BEAT_BEHIND: 0.5,
+  BEAT_FAR: 2.2,
+  BEAT_TIME: 1.1,
+  /** Running past the same opponent counts again after this long. Through the legs and over the head always count. */
+  BEAT_AGAIN: 5,
+  /** A trick is the reason for it when it was this recent. */
+  BEAT_TRICK: 1.6,
+  /** A ball through the legs or over the head must be back at the feet within this time. */
+  BEAT_COLLECT: 2.2,
+
   /* ---- skill moves (see src/data/skills.ts and src/data/moves.ts) ---- */
   /** The user may start another move this long after one ends; each move has its own cooldown. */
   CHAIN_GAP: 0.08,
@@ -461,6 +550,8 @@ export interface SimSetup {
   targetGoals: number;
   /** Seconds. */
   timeLimit: number;
+  /** Default 'goals'. */
+  rules?: MatchRules;
   /** Team 0. Attacks toward +X. */
   home: SimTeam;
   /** Team 1. Attacks toward -X. */
@@ -515,6 +606,24 @@ export interface SimPlayer extends MPlayer {
   baseLane: number;
   /** 1 / seconds of sprint. */
   readonly sprintDrain: number;
+  /** Seconds in the stance this time, and left of the burst out of it. */
+  stanceTime: number;
+  burst: number;
+  /** Juggling: touches left before the ball gets away, and seconds since the flick. */
+  juggleLeft: number;
+  juggleTime: number;
+  /** The lunge under way started with the legs shut. */
+  setTackle: boolean;
+  /** One-on-one: the carrier this player last stood in the way of and when, and when they were last beaten (play clock). */
+  facedBy: number;
+  facedAt: number;
+  beatenAt: number;
+  /** The last trick and when; who it sent the ball past (-1 nobody), worth how much, and until when it can be collected. */
+  trickId: MoveId | null;
+  trickAt: number;
+  trickOn: number;
+  trickValue: number;
+  trickUntil: number;
 }
 
 export interface SimBall extends MBall {
@@ -548,7 +657,7 @@ export type SimEventType =
   | 'wallPass'
   /** player dropped into the street stance. other = the opponent they turn to. */
   | 'stance'
-  /** player shot. value = power 0..1. skill = 'powershot' / 'curveshot' for special shots. */
+  /** player shot. value = power 0..1. skill = 'powershot' / 'curveshot' for special shots, trick for one out of the air. */
   | 'shot'
   /** player brought a loose ball under control. value = how hard it came, 0..1. */
   | 'trap'
@@ -570,11 +679,21 @@ export type SimEventType =
   | 'skill'
   /** player put the ball through the legs of other. */
   | 'nutmeg'
+  /** player scooped the ball over the head of other. */
+  | 'airbeat'
+  /** player touched the ball they are keeping up. value = touches so far. */
+  | 'juggle'
+  /** player burst out of the street stance. */
+  | 'burst'
+  /** player left other behind and kept the ball. value = 1, 2 over the head, 3 through the legs. skill = the trick that did it. */
+  | 'beat'
+  /** Last Man Standing: player's goal, or their side's, takes them off the pitch. */
+  | 'out'
   /** player was wrong-footed (value 0) or knocked over (value 1). other = who did it. */
   | 'stun'
   /** player called for the ball. */
   | 'call'
-  /** team scored. player = scorer or -1 (own goal). other = assist or -1. */
+  /** team scored. player = scorer or -1 (own goal). other = assist or -1. value = what it was worth. */
   | 'goal'
   /** Time ran out level: next goal wins. */
   | 'golden'
@@ -592,6 +711,7 @@ export interface SimEvent {
   team: number;
   value: number;
   skill: MoveId | null;
+  trick: 'volley' | 'overhead' | null;
 }
 
 export interface TeamStats {
@@ -616,6 +736,9 @@ export interface SimStats {
   /** Per player index. */
   goals: number[];
   assists: number[];
+  /** Opponents left behind one-on-one, and how many of them through the legs. */
+  beats: number[];
+  pannas: number[];
   ownGoals: number;
   dropBalls: number;
 }
@@ -643,6 +766,8 @@ export interface MatchSim {
   nutmegTarget(index: number, moveX: number, moveZ: number, now: boolean): number;
   /** Would a pass by the player at `index` with this stick be a wall pass right now? */
   wallPassOn(index: number, moveX: number, moveZ: number): boolean;
+  /** A defender stands in front of the player at `index` with shut legs: the moment to flick it up. */
+  flickOn(index: number, moveX: number, moveZ: number): boolean;
   /** The player at `index` calls for the ball (world.callerId) for a short while. */
   callForBall(index: number): void;
   /** Leave the intro: place the first kickoff. */
@@ -714,6 +839,12 @@ export function stanceOdds(c: MPlayer, ball: MBall, x: number, z: number): numbe
   return open && odds < 0 ? 0 : odds;
 }
 
+/** What a ball kept in the air adds to the odds of a tackle: hard to win up there, easy on its way to the boot. */
+export function juggleOdds(c: MPlayer, ball: MBall): number {
+  if (!c.juggling) return 0;
+  return ball.y > TUNE.JUGGLE_HIGH ? TUNE.JUGGLE_HIGH_ODDS : TUNE.JUGGLE_LOW_ODDS;
+}
+
 const ROLE_DEPTH: Record<Position, number> = { defender: 0, playmaker: 1, striker: 2 };
 
 /** Formation shape by team size, deepest player first: [depth u, lane]. */
@@ -758,6 +889,30 @@ const KICK_SHOT = 2;
 const KICK_WALL = 3;
 
 const EVENT_CAPACITY = 64;
+
+/** Fields of a player that hold fractions. */
+const FLOATS = [
+  'x', 'z', 'vx', 'vz', 'facing', 'stamina', 'stun', 'lock', 'skillCooldown', 'shield', 'homeX', 'homeZ', 'exitPush',
+  'stanceUsed', 'stanceTime', 'skillTime', 'skillSpeed', 'lungeTime', 'lungeDX', 'lungeDZ', 'tackleCooldown', 'noTouch',
+  'protect', 'dribblePhase', 'feedTime', 'baseU', 'baseLane', 'burst', 'juggleTime', 'facedAt', 'beatenAt', 'trickAt', 'trickUntil',
+] as const;
+
+/**
+ * V8 stores a field that starts as a whole number as an integer, and rebuilds the object's shape when
+ * the first fraction arrives, in the middle of a match. Let every one of them see a fraction at once.
+ */
+function settleFloats(p: SimPlayer): void {
+  for (const key of FLOATS) {
+    const v = p[key];
+    p[key] = v + 0.5;
+    p[key] = v;
+  }
+}
+/** Where players who have left the pitch stand: out of reach of every distance check. */
+const OUT_Z = 1000;
+const FLICK = MOVE_IDS.indexOf('flickup');
+const AIR = MOVE_IDS.indexOf('airbeat');
+const FAKE = MOVE_IDS.indexOf('fakeshot');
 
 function newTeamStats(): TeamStats {
   return {
@@ -829,6 +984,9 @@ export function createMatchSim(setup: SimSetup): MatchSim {
         activeSkill: null,
         stance: false,
         shield: 1,
+        juggling: false,
+        jockey: false,
+        out: false,
         maxSpeed,
         sprintSpeed: maxSpeed * T.SPRINT_MULT,
         homeX: 0,
@@ -859,19 +1017,38 @@ export function createMatchSim(setup: SimSetup): MatchSim {
         baseU: 0,
         baseLane: 0,
         sprintDrain: 1 / sprintSeconds,
+        stanceTime: 0,
+        burst: 0,
+        juggleLeft: 0,
+        juggleTime: 0,
+        setTackle: false,
+        facedBy: -1,
+        facedAt: 0,
+        beatenAt: -99,
+        trickId: null,
+        trickAt: -99,
+        trickOn: -1,
+        trickValue: 0,
+        trickUntil: 0,
       });
+      settleFloats(players[players.length - 1]);
     });
   }
   addTeam(0, setup.home);
   addTeam(1, setup.away);
   const n = players.length;
 
-  /** Each team's players from deepest to most forward. Fixed for the match. */
+  /** Each team's players on the pitch from deepest to most forward. */
   const order: [SimPlayer[], SimPlayer[]] = [[], []];
   for (const t of [0, 1] as const) {
     order[t] = players
       .filter((p) => p.team === t)
       .sort((a, b) => ROLE_DEPTH[a.role] - ROLE_DEPTH[b.role] || b.slot - a.slot);
+    shapeTeam(t);
+  }
+
+  /** Spread a side over the pitch: again when somebody has left it. */
+  function shapeTeam(t: 0 | 1): void {
     const shape = FORMATION[order[t].length] ?? FORMATION[3];
     order[t].forEach((p, i) => {
       const spot = shape[Math.min(i, shape.length - 1)];
@@ -902,10 +1079,13 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     inNet: false,
   };
 
+  const rules: MatchRules = setup.rules ?? 'goals';
   const world: SimWorld = {
     pitch,
     teamSize,
-    targetGoals: Math.max(1, setup.targetGoals | 0),
+    targetGoals: rules === 'lastman' ? teamSize : Math.max(1, setup.targetGoals | 0),
+    rules,
+    bank: [0, 0],
     players,
     ball,
     score: [0, 0],
@@ -922,13 +1102,15 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     team: [newTeamStats(), newTeamStats()],
     goals: new Array<number>(n).fill(0),
     assists: new Array<number>(n).fill(0),
+    beats: new Array<number>(n).fill(0),
+    pannas: new Array<number>(n).fill(0),
     ownGoals: 0,
     dropBalls: 0,
   };
 
   const events: SimEvent[] = [];
   for (let i = 0; i < EVENT_CAPACITY; i++) {
-    events.push({ type: 'whistle', player: -1, other: -1, team: -1, value: 0, skill: null });
+    events.push({ type: 'whistle', player: -1, other: -1, team: -1, value: 0, skill: null, trick: null });
   }
   let eventCount = 0;
 
@@ -939,6 +1121,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     team: number,
     value: number,
     skill: MoveId | null = null,
+    trick: 'volley' | 'overhead' | null = null,
   ): void {
     if (eventCount >= EVENT_CAPACITY) return;
     const e = events[eventCount++];
@@ -948,6 +1131,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     e.team = team;
     e.value = value;
     e.skill = skill;
+    e.trick = trick;
   }
 
   const brains: [AiBrain | null, AiBrain | null] = [null, null];
@@ -968,6 +1152,8 @@ export function createMatchSim(setup: SimSetup): MatchSim {
   let concededTeam: 0 | 1 = 0;
   let netSign = 1;
   let winnerTeam = -1;
+  /** Last Man Standing: who walks off before the next kickoff, or -1. */
+  let leaving = -1;
   /** Kind of the last kick and who made it, for pass and assist bookkeeping. */
   let lastKick = KICK_NONE;
   let lastKicker = -1;
@@ -997,6 +1183,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       const foe = wallRun.foe >= 0 ? players[wallRun.foe] : null;
       const round = foe !== null && (foe.x - p.x) * wallRun.alongX + (foe.z - p.z) * wallRun.alongZ < 0;
       emit('wallPass', p.index, round ? wallRun.foe : -1, p.team, T.WALL_RUN_TIME - wallRun.left);
+      if (round && foe !== null) beat(p, foe, PANNA_POINTS.beat, null);
     }
     wallRun.by = -1;
     if (lastKicker >= 0 && lastKicker !== p.index) {
@@ -1021,11 +1208,19 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     ball.curlTime = 0;
     ball.heavy = false;
     ball.lobBy = -1;
-    ball.vy = 0;
-    ball.y = R;
+    // Taken out of the air it drops to the feet, see dribble().
+    ball.vy = Math.min(0, ball.vy) * 0.3;
     p.hasBall = true;
     p.dribblePhase = 0;
-    if (p.activeSkill === 'nutmeg') {
+    // Through the legs or over the head, and back at the feet: that is somebody beaten.
+    for (let i = 0; i < n; i++) {
+      const q = players[i];
+      if (q.trickOn < 0) continue;
+      const on = players[q.trickOn];
+      q.trickOn = -1;
+      if (q === p && stats.playTime < p.trickUntil) beat(p, on, p.trickValue, p.trickId);
+    }
+    if (p.activeSkill === 'nutmeg' || p.activeSkill === 'airbeat') {
       p.activeSkill = null;
       p.skillTime = 0;
       p.protect = T.MEG_PROTECT;
@@ -1038,15 +1233,61 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     timers.stuck = 0;
   }
 
+  /** Somebody was left behind with the ball kept. Running past the same one counts again only after a while. */
+  function beat(p: SimPlayer, victim: SimPlayer, value: number, trick: MoveId | null): void {
+    if (value === PANNA_POINTS.beat && stats.playTime - victim.beatenAt < T.BEAT_AGAIN) return;
+    victim.beatenAt = stats.playTime;
+    victim.facedBy = -1;
+    stats.beats[p.index]++;
+    if (value === PANNA_POINTS.panna) stats.pannas[p.index]++;
+    if (rules === 'panna') world.bank[p.team] += value;
+    emit('beat', p.index, victim.index, p.team, value, trick);
+  }
+
+  /** Run past somebody who stood between the carrier and the goal: that counts without a trick too. */
+  function watchBeats(p: SimPlayer): void {
+    const s = world.attackSign[p.team];
+    for (let i = 0; i < n; i++) {
+      const q = players[i];
+      if (q.team === p.team || q.out) continue;
+      const ahead = (q.x - p.x) * s;
+      const d = hyp(q.x - p.x, q.z - p.z);
+      const faces = -(Math.sin(q.facing) * (q.x - p.x) + Math.cos(q.facing) * (q.z - p.z)) > 0;
+      if (ahead > T.BEAT_AHEAD && d < T.BEAT_NEAR && faces && Math.abs(q.z - p.z) < ahead * T.BEAT_SIDE) {
+        q.facedBy = p.index;
+        q.facedAt = stats.playTime;
+      } else if (q.facedBy === p.index && ahead < -T.BEAT_BEHIND) {
+        q.facedBy = -1;
+        if (d < T.BEAT_FAR && stats.playTime - q.facedAt < T.BEAT_TIME) {
+          beat(p, q, PANNA_POINTS.beat, stats.playTime - p.trickAt < T.BEAT_TRICK ? p.trickId : null);
+        }
+      }
+    }
+  }
+
+  function noteTrick(p: SimPlayer, id: MoveId): void {
+    p.trickId = id;
+    p.trickAt = stats.playTime;
+  }
+
+  /** The trick sent the ball past this one: it counts once the ball is collected. */
+  function trickPast(p: SimPlayer, victim: SimPlayer, value: number): void {
+    p.trickOn = victim.index;
+    p.trickValue = value;
+    p.trickUntil = stats.playTime + T.BEAT_COLLECT;
+  }
+
   function releaseBall(p: SimPlayer): void {
     p.hasBall = false;
     p.stance = false;
+    p.juggling = false;
+    p.burst = 0;
     if (ball.owner === p.index) {
       ball.owner = -1;
       ball.ownerId = null;
     }
     // A dribble skill ends with the ball. The rainbow flick carries on through its flight.
-    if (p.activeSkill !== null && p.activeSkill !== 'rainbow' && p.activeSkill !== 'nutmeg') {
+    if (p.activeSkill !== null && p.activeSkill !== 'rainbow' && p.activeSkill !== 'nutmeg' && p.activeSkill !== 'airbeat') {
       p.activeSkill = null;
       p.skillTime = 0;
     }
@@ -1054,12 +1295,14 @@ export function createMatchSim(setup: SimSetup): MatchSim {
 
   /** Put the ball in flight from p's feet. dir must be a unit vector. */
   function kickBall(p: SimPlayer, dirX: number, dirZ: number, speed: number, vy: number, kind: number): void {
+    // Out of a keepy-up it is struck where it is, in the air.
+    const from = p.juggling ? Math.max(R, ball.y) : R;
     releaseBall(p);
     const lim = hw - R - 0.01;
     const limX = hl - R - 0.01;
     ball.x = clamp(p.x + dirX * T.KICK_OFFSET, -limX, limX);
     ball.z = clamp(p.z + dirZ * T.KICK_OFFSET, -lim, lim);
-    ball.y = R;
+    ball.y = from;
     ball.vx = dirX * speed;
     ball.vz = dirZ * speed;
     ball.vy = vy;
@@ -1475,6 +1718,168 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     emit('shot', p.index, -1, p.team, 0.5);
   }
 
+  /** Struck out of the air. With the back to goal it goes over the own head: an overhead kick. */
+  function doVolley(p: SimPlayer, powerIn: number, aimZIn: number): void {
+    const power = powerIn === powerIn ? clamp(powerIn, 0, 1) : 0.5;
+    const aimZ = aimZIn === aimZIn ? clamp(aimZIn, -hw, hw) : 0;
+    let dx = world.attackSign[p.team] * hl - p.x;
+    let dz = aimZ - p.z;
+    const d = Math.max(0.01, hyp(dx, dz));
+    dx /= d;
+    dz /= d;
+    const facing = p.facing;
+    const over = Math.sin(facing) * dx + Math.cos(facing) * dz < T.OVERHEAD_COS;
+    const speed = fullShotSpeed(p.attrs) * lerp(T.SHOT_MIN_FRAC + 0.15, 1, power) * T.VOLLEY_SPEED;
+    let sigma = T.SHOT_SCATTER * (1 - a01(p.attrs.shooting)) * lerp(T.SHOT_SCATTER_SOFT, T.SHOT_SCATTER_HARD, power);
+    sigma *= over ? T.OVERHEAD_SCATTER : T.VOLLEY_SCATTER;
+    if (d > T.SHOT_RANGE_FREE) sigma *= 1 + (d - T.SHOT_RANGE_FREE) * T.SHOT_RANGE_PENALTY;
+    const err = tri() * sigma;
+    const c = Math.cos(err);
+    const s = Math.sin(err);
+    kickBall(p, dx * c + dz * s, dz * c - dx * s, speed, 0, KICK_SHOT);
+    if (over) ball.y = T.OVERHEAD_Y;
+    // Up or down just enough to cross the line under the bar.
+    const t = Math.max(0.1, (d - T.KICK_OFFSET) / speed);
+    ball.vy = clamp((T.VOLLEY_END - ball.y) / t + 0.5 * T.GRAVITY * t, -5, 4.5);
+    if (over) {
+      p.facing = facing;
+      p.stun = T.OVERHEAD_DOWN;
+      p.noTouch = T.OVERHEAD_DOWN;
+    } else p.lock = T.SHOT_LOCK;
+    stats.team[p.team].shots++;
+    emit('shot', p.index, -1, p.team, power, null, over ? 'overhead' : 'volley');
+  }
+
+  /** Right of the facing (x, z) is (-z, x): which side of the body a direction is on. */
+  function sideOf(p: SimPlayer, dx: number, dz: number): number {
+    return -dx * Math.cos(p.facing) + dz * Math.sin(p.facing) >= 0 ? 1 : -1;
+  }
+
+  /** Wind up for a shot, stop over the ball and leave the way the stick points. */
+  function doFake(p: SimPlayer, it: PlayerIntent): boolean {
+    if (p.activeSkill !== null || p.skillCooldown > 0 || p.moveCooldown[FAKE] > 0) return false;
+    p.moveCooldown[FAKE] = MOVES.fakeshot.cooldown;
+    p.skillCooldown = T.CHAIN_GAP;
+    endJuggle(p);
+    const len = hyp(it.moveX, it.moveZ);
+    if (len > 0.25) {
+      p.lungeDX = it.moveX / len;
+      p.lungeDZ = it.moveZ / len;
+    } else {
+      p.lungeDX = -Math.cos(p.facing);
+      p.lungeDZ = Math.sin(p.facing);
+    }
+    p.skillSide = sideOf(p, p.lungeDX, p.lungeDZ);
+    p.activeSkill = 'fakeshot';
+    p.skillTime = T.FAKE_TIME;
+    p.lock = T.FAKE_TIME;
+    stats.team[p.team].skills++;
+    noteTrick(p, 'fakeshot');
+    emit('skill', p.index, -1, p.team, 0, 'fakeshot');
+    wrongFoot(p, T.FAKE_RANGE, T.FAKE_STUN);
+    return true;
+  }
+
+  /* ---------------- the ball in the air ---------------- */
+
+  function doFlick(p: SimPlayer): boolean {
+    if (!p.hasBall || p.juggling || p.activeSkill !== null || p.skillCooldown > 0 || p.moveCooldown[FLICK] > 0) return false;
+    p.moveCooldown[FLICK] = MOVES.flickup.cooldown;
+    p.juggling = true;
+    p.juggleTime = 0;
+    p.juggleLeft = Math.round(lerp(T.JUGGLE_TOUCHES_MIN, T.JUGGLE_TOUCHES_MAX, a01(p.attrs.dribbling)));
+    ball.y = Math.max(ball.y, R + 0.02);
+    ball.vy = T.FLICK_VY;
+    stats.team[p.team].skills++;
+    noteTrick(p, 'flickup');
+    emit('skill', p.index, -1, p.team, 0, 'flickup');
+    return true;
+  }
+
+  /** The ball is let down to the feet again. */
+  function endJuggle(p: SimPlayer): void {
+    if (!p.juggling) return;
+    p.juggling = false;
+    p.dribblePhase = 0;
+    ball.vy = Math.min(ball.vy, -1.5);
+  }
+
+  /** The defender the stick points at, close enough for the ball to go over their head, or -1. */
+  function airTarget(p: SimPlayer, moveX: number, moveZ: number): number {
+    const len = hyp(moveX, moveZ);
+    if (!(len > 0.4)) return -1;
+    let best = -1;
+    let bestD: number = T.AIR_RANGE;
+    for (let i = 0; i < n; i++) {
+      const q = players[i];
+      if (q.team === p.team || q.out) continue;
+      const dx = q.x - p.x;
+      const dz = q.z - p.z;
+      const d = hyp(dx, dz);
+      if (d < T.AIR_NEAR || d >= bestD) continue;
+      if ((dx * moveX + dz * moveZ) / (d * len) < T.AIR_COS) continue;
+      // Somebody running away is not stood up by it, and it needs room behind them.
+      if ((q.vx * dx + q.vz * dz) / d > T.MEG_RETREAT) continue;
+      if (Math.abs(q.x + (dx / d) * 1) > hl - R || Math.abs(q.z + (dz / d) * 1) > hw - R) continue;
+      best = i;
+      bestD = d;
+    }
+    return best;
+  }
+
+  /** Juggling, and the stick is pushed at a defender: over their head it goes, and after it. */
+  function tryAirBeat(p: SimPlayer, it: PlayerIntent): void {
+    if (p.juggleTime < T.AIR_READY || p.lock > 0 || p.stun > 0 || p.moveCooldown[AIR] > 0) return;
+    const hit = airTarget(p, it.moveX, it.moveZ);
+    if (hit < 0) return;
+    const victim = players[hit];
+    p.moveCooldown[AIR] = MOVES.airbeat.cooldown;
+    const dx = victim.x - p.x;
+    const dz = victim.z - p.z;
+    const d = Math.max(0.01, hyp(dx, dz));
+    const ux = dx / d;
+    const uz = dz / d;
+    const y0 = Math.max(ball.y, R + 0.05);
+    const vy = Math.sqrt(2 * T.GRAVITY * Math.max(0.3, T.AIR_APEX - y0));
+    const flight = (vy + Math.sqrt(vy * vy + 2 * T.GRAVITY * (y0 - R))) / T.GRAVITY;
+    // Not into the wall: it comes down in front of it.
+    let dist = d + T.AIR_BEYOND;
+    while (dist > d + 0.7 && (Math.abs(p.x + ux * dist) > hl - R - 0.2 || Math.abs(p.z + uz * dist) > hw - R - 0.2)) dist -= 0.1;
+    releaseBall(p);
+    ball.x = p.x + ux * 0.3;
+    ball.z = p.z + uz * 0.3;
+    ball.y = y0;
+    ball.vx = (ux * (dist - 0.3)) / flight;
+    ball.vz = (uz * (dist - 0.3)) / flight;
+    ball.vy = vy;
+    ball.curlTime = 0;
+    ball.heavy = false;
+    ball.passTargetId = null;
+    ball.lobBy = p.index;
+    markTouch(p);
+    lastKick = KICK_NONE;
+    lastKicker = -1;
+    timers.stuck = 0;
+    p.facing = Math.atan2(ux, uz);
+    p.noTouch = T.KICK_NO_TOUCH;
+    p.activeSkill = 'airbeat';
+    p.skillTime = T.MEG_TIME;
+    // Round the side with more pitch.
+    const open = -victim.z * ux + victim.x * uz * 0.3;
+    p.skillSide = open === 0 ? (rand() < 0.5 ? -1 : 1) : open > 0 ? 1 : -1;
+    p.megVictim = hit;
+    victim.stun = Math.max(victim.stun, victim.jockey ? T.AIR_STUN_SHUT : T.AIR_STUN);
+    victim.noTouch = T.AIR_NO_TOUCH;
+    victim.jockey = false;
+    victim.lungeTime = 0;
+    victim.vx *= 0.3;
+    victim.vz *= 0.3;
+    stats.team[p.team].skills++;
+    noteTrick(p, 'airbeat');
+    trickPast(p, victim, PANNA_POINTS.air);
+    emit('airbeat', p.index, hit, p.team, 0, 'airbeat');
+  }
+
   function startTackle(p: SimPlayer): boolean {
     if (p.hasBall || p.tackleCooldown > 0) return false;
     let dirX = Math.sin(p.facing);
@@ -1491,6 +1896,8 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     p.lungeDZ = dirZ;
     p.lungeTime = T.LUNGE_TIME;
     p.lungeHit = false;
+    p.setTackle = p.jockey;
+    p.jockey = false;
     p.lock = T.LUNGE_TIME;
     p.tackleCooldown = T.TACKLE_COOLDOWN;
     p.facing = Math.atan2(dirX, dirZ);
@@ -1527,8 +1934,9 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     const reach = hyp(ball.x - o.x, ball.z - o.z) - T.DRIBBLE_DIST;
     chance += clamp(reach / 0.6, 0, 1) * T.TACKLE_LOOSE_BONUS;
     if (o.lock > 0 || o.activeSkill === 'powershot') chance += T.TACKLE_BUSY_BONUS;
-    chance += stanceOdds(o, ball, p.x, p.z);
-    if (o.activeSkill === 'lanechange' || o.activeSkill === 'dragback' || o.activeSkill === 'feint') chance *= T.DODGE_TACKLE_MULT;
+    chance += stanceOdds(o, ball, p.x, p.z) + juggleOdds(o, ball);
+    if (p.setTackle) chance += T.JOCKEY_TACKLE;
+    if (o.activeSkill === 'lanechange' || o.activeSkill === 'dragback' || o.activeSkill === 'feint' || o.activeSkill === 'fakeshot' || o.burst > 0) chance *= T.DODGE_TACKLE_MULT;
     chance = clamp(chance, T.TACKLE_MIN, T.TACKLE_MAX);
 
     if (rand() >= chance) {
@@ -1669,7 +2077,8 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       const d = hyp(dx, dz);
       if (d > range || d < 0.01) continue;
       if ((Math.sin(q.facing) * dx + Math.cos(q.facing) * dz) / d < T.STEPOVER_FACING_COS) continue;
-      q.stun = stun;
+      q.stun = q.jockey ? stun * T.JOCKEY_STUN : stun;
+      q.jockey = false;
       q.lungeTime = 0;
       emit('stun', q.index, p.index, q.team, 0);
     }
@@ -1694,6 +2103,8 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       // With the stick at rest the nearest one will do, wherever they stand.
       if (aimed && ux * ax + uz * az < T.MEG_LIT_COS) continue;
       if (-(ux * Math.sin(q.facing) + uz * Math.cos(q.facing)) < (now ? T.MEG_FIRE_FACING : T.MEG_LIT_FACING)) continue;
+      // Legs shut: no way through. Over the head, then.
+      if (q.jockey) continue;
       if (now && q.vx * ux + q.vz * uz > T.MEG_RETREAT) continue;
       if (Math.abs(q.x + ux * T.MEG_ROOM) > hl - R || Math.abs(q.z + uz * T.MEG_ROOM) > hw - R) continue;
       best = i;
@@ -1743,6 +2154,8 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     p.skillTime = T.MEG_TIME;
     p.skillSide = lean > 0 ? 1 : -1;
     p.megVictim = victim.index;
+    noteTrick(p, 'nutmeg');
+    trickPast(p, victim, PANNA_POINTS.panna);
     victim.stun = Math.max(victim.stun, T.MEG_STUN);
     victim.noTouch = T.MEG_NO_TOUCH;
     victim.lungeTime = 0;
@@ -1762,7 +2175,18 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     const uz = f > 0.1 ? ball.vz / f : Math.cos(p.facing);
     let tx: number;
     let tz: number;
-    if ((p.x - q.x) * ux + (p.z - q.z) * uz < 0.1) {
+    const past = (p.x - q.x) * ux + (p.z - q.z) * uz >= 0.1;
+    if (p.activeSkill === 'airbeat' && past) {
+      // Under the ball as it comes down, neither early nor late.
+      const fall = (ball.vy + Math.sqrt(ball.vy * ball.vy + 2 * T.GRAVITY * Math.max(0, ball.y - T.AIR_COLLECT))) / T.GRAVITY;
+      const dx = ball.x + ball.vx * fall - p.x;
+      const dz = ball.z + ball.vz * fall - p.z;
+      const k = 1 / Math.max(0.3, hyp(dx, dz), Math.max(fall, 0.08) * p.sprintSpeed);
+      steer.x = dx * k;
+      steer.z = dz * k;
+      return true;
+    }
+    if (!past) {
       tx = q.x - uz * p.skillSide * T.MEG_WIDE + ux * 0.25;
       tz = q.z + ux * p.skillSide * T.MEG_WIDE + uz * 0.25;
     } else {
@@ -1786,7 +2210,8 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     const chain = p.human && p.activeSkill === 'stepover' && p.skillTime <= T.STEPOVER_TIME - T.STEPOVER_CHAIN;
     if (p.activeSkill !== null && !chain) return false;
     const def = MOVES[id];
-    if (!def) return false;
+    // The flick, the ball over the head and the fake shot have actions of their own.
+    if (!def || def.on === 'flick' || id === 'fakeshot') return false;
     if (!isBasicMove(id) && p.skills.indexOf(id) < 0) return false;
     const slot = MOVE_IDS.indexOf(id);
     if (p.moveCooldown[slot] > 0) return false;
@@ -1808,6 +2233,8 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       doNutmeg(p, players[victim], it);
       return true;
     }
+    endJuggle(p);
+    noteTrick(p, id);
     emit('skill', p.index, -1, p.team, 0, id);
 
     switch (id) {
@@ -1876,6 +2303,19 @@ export function createMatchSim(setup: SimSetup): MatchSim {
         const flight = (2 * T.RAINBOW_VY) / T.GRAVITY;
         const run = hyp(p.vx, p.vz);
         const dist = Math.max(T.RAINBOW_DIST, run * flight * 0.95);
+        // Whoever stands under the flight is beaten by it, once it is collected.
+        let under = -1;
+        let underD = dist;
+        for (let i = 0; i < n; i++) {
+          const q = players[i];
+          if (q.team === p.team || q.out) continue;
+          const along = (q.x - p.x) * dirX + (q.z - p.z) * dirZ;
+          if (along > 0.3 && along < underD && Math.abs((q.x - p.x) * dirZ - (q.z - p.z) * dirX) < 0.8) {
+            under = i;
+            underD = along;
+          }
+        }
+        if (under >= 0) trickPast(p, players[under], PANNA_POINTS.air);
         releaseBall(p);
         ball.x = p.x + dirX * 0.3;
         ball.z = p.z + dirZ * 0.3;
@@ -1937,9 +2377,15 @@ export function createMatchSim(setup: SimSetup): MatchSim {
 
   /** Start, keep up or end the stance, as the player asks and as the moment allows. */
   function holdStance(p: SimPlayer, it: PlayerIntent): void {
-    const on = it.stance === true && p.hasBall && p.stun <= 0 && p.lock <= 0 && p.activeSkill === null;
+    const on = it.stance === true && p.hasBall && !p.juggling && p.stun <= 0 && p.lock <= 0 && p.activeSkill === null;
     if (!on) {
+      if (p.stance && p.hasBall && p.stun <= 0 && p.activeSkill === null && hyp(it.moveX, it.moveZ) > 0.5 && p.stanceTime >= T.BURST_HOLD && p.shield > 0) {
+        // Slow, slow, gone.
+        p.burst = T.BURST_TIME;
+        emit('burst', p.index, p.stanceFoe, p.team, 0);
+      }
       p.stance = false;
+      p.stanceTime = 0;
       if (p.stanceUsed > 0) p.stanceUsed = Math.max(0, p.stanceUsed - dt * T.STANCE_RECOVER);
     } else {
       if (!p.stance) p.stanceFoe = -1;
@@ -1955,14 +2401,24 @@ export function createMatchSim(setup: SimSetup): MatchSim {
         emit('stance', p.index, p.stanceFoe, p.team, 0);
       }
       p.stanceUsed = Math.min(T.STANCE_WORN, p.stanceUsed + dt);
+      p.stanceTime += dt;
     }
     p.shield = clamp((T.STANCE_WORN - p.stanceUsed) / (T.STANCE_WORN - T.STANCE_FRESH), 0, 1);
+  }
+
+  /** Shut the legs in front of a carrier, as the player asks and as the moment allows. */
+  function holdJockey(p: SimPlayer, it: PlayerIntent): void {
+    p.jockey = false;
+    if (it.jockey !== true || p.hasBall || p.stun > 0 || p.lock > 0 || p.lungeTime > 0 || ball.owner < 0) return;
+    const c = players[ball.owner];
+    p.jockey = c.team !== p.team && hyp(c.x - p.x, c.z - p.z) < T.JOCKEY_RANGE;
   }
 
   /** An action out of the stance starts from the front: the way the stick points, or square to the opponent. */
   function leaveStance(p: SimPlayer, it: PlayerIntent): void {
     if (!p.stance) return;
     p.stance = false;
+    p.stanceTime = 0;
     const q = p.stanceFoe >= 0 ? players[p.stanceFoe] : null;
     if (hyp(it.moveX, it.moveZ) > 0.25) p.facing = Math.atan2(it.moveX, it.moveZ);
     else if (q !== null) p.facing = Math.atan2(q.x - p.x, q.z - p.z);
@@ -1974,16 +2430,26 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       case 'pass':
         if (!p.hasBall) return false;
         leaveStance(p, it);
-        if (a.style === 'wall') {
+        if (p.juggling) {
+          // Out of the air there is one pass: lifted to a teammate.
+          const mate = findPlayer(a.targetId);
+          if (mate !== null && !mate.out) doLob(p, mate);
+          else doPass(p, a.targetId);
+        } else if (a.style === 'wall') {
           if (!doWallPass(p, it)) doPass(p, a.targetId);
         } else doPass(p, a.targetId, a.style);
         return true;
       case 'shoot':
         if (!p.hasBall) return false;
         leaveStance(p, it);
+        if (a.fake) return doFake(p, it);
         if (a.chip) doChip(p, a.aimZ);
+        else if (p.juggling) doVolley(p, a.power, a.aimZ);
         else doShoot(p, a.power, a.aimZ);
         return true;
+      case 'flick':
+        leaveStance(p, it);
+        return doFlick(p);
       case 'tackle':
         return startTackle(p);
       case 'skill':
@@ -2035,6 +2501,8 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     for (let i = 0; i < cd.length; i++) if (cd[i] > 0) cd[i] = Math.max(0, cd[i] - dt);
     if (p.noTouch > 0) p.noTouch = Math.max(0, p.noTouch - dt);
     if (p.protect > 0) p.protect = Math.max(0, p.protect - dt);
+    if (p.burst > 0) p.burst = Math.max(0, p.burst - dt);
+    if (p.juggling) p.juggleTime += dt;
   }
 
   /** Bring the velocity toward (tx, tz) by at most `amount`. */
@@ -2116,6 +2584,8 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     }
 
     holdStance(p, it);
+    holdJockey(p, it);
+    if (p.juggling && it.sprint) endJuggle(p);
     let sprinting = false;
     p.planting = false;
     if (p.exitPush > 0) p.exitPush = Math.max(0, p.exitPush - dt);
@@ -2157,7 +2627,14 @@ export function createMatchSim(setup: SimSetup): MatchSim {
         approach(p, p.lungeDX * sp, p.lungeDZ * sp, ease);
         p.facing = turnToward(p.facing, Math.atan2(p.lungeDX, p.lungeDZ), T.TURN_RATE * dt);
       }
-    } else if (p.activeSkill === 'nutmeg' && steerNutmeg(p, mx, mz, len)) {
+    } else if (p.activeSkill === 'fakeshot') {
+      if (p.skillTime > T.FAKE_TIME - T.FAKE_HOLD) slow(p, T.BRAKE * dt);
+      else {
+        const sp = p.sprintSpeed * T.FAKE_SPEED;
+        approach(p, p.lungeDX * sp, p.lungeDZ * sp, ease);
+        p.facing = turnToward(p.facing, Math.atan2(p.lungeDX, p.lungeDZ), T.TURN_RATE * dt);
+      }
+    } else if ((p.activeSkill === 'nutmeg' || p.activeSkill === 'airbeat') && steerNutmeg(p, mx, mz, len)) {
       const sp = p.sprintSpeed * 1.05;
       approach(p, steer.x * sp, steer.z * sp, (ease === Infinity ? 1 : 0.6) * T.SKILL_ACCEL * dt);
       p.facing = turnToward(p.facing, Math.atan2(steer.x, steer.z), T.TURN_RATE * dt);
@@ -2167,6 +2644,10 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       const fast = p.vx * p.vx + p.vz * p.vz > T.STANCE_SPEED * T.STANCE_SPEED * 1.2;
       approach(p, mx * T.STANCE_SPEED, mz * T.STANCE_SPEED, (fast ? T.BRAKE * T.PUSH_WITH_BALL : T.STANCE_ACCEL) * dt);
       p.facing = turnToward(p.facing, stanceYaw(p, p.stanceFoot), T.STANCE_TURN_RATE * dt);
+    } else if (p.jockey) {
+      // Short steps in any direction, the chest to the ball.
+      approach(p, mx * T.JOCKEY_SPEED, mz * T.JOCKEY_SPEED, T.JOCKEY_ACCEL * dt);
+      p.facing = turnToward(p.facing, Math.atan2(ball.x - p.x, ball.z - p.z), T.JOCKEY_TURN_RATE * dt);
     } else {
       const meeting = wallRun.by === p.index && steerWall(p, mx, mz, len);
       if (meeting) {
@@ -2193,12 +2674,14 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       const wantSprint = it.sprint && len > 0.5 && !p.winded && p.stamina > 0 && p.lock <= 0;
       let top = wantSprint ? p.sprintSpeed : p.maxSpeed;
       if (p.hasBall) top *= lerp(T.DRIBBLE_SPEED_MIN, T.DRIBBLE_SPEED_MAX, a01(p.attrs.dribbling));
+      if (p.juggling) top = T.JUGGLE_SPEED;
       if (p.activeSkill === 'stepover') top = p.sprintSpeed * T.STEPOVER_BURST;
+      else if (p.burst > 0) top = p.sprintSpeed * T.BURST_SPEED;
       else if (p.activeSkill === 'powershot') top *= T.POWERSHOT_MOVE;
       else if (p.lock > 0 && !meeting) top *= T.LOCK_MOVE;
 
       // The burst of a step-over and the way out of a spin push harder than a run does.
-      const forced = p.exitPush > 0 ? T.ROULETTE_EXIT_ACCEL : p.activeSkill === 'stepover' || p.activeSkill === 'powershot' ? T.ACCEL_WITH_BALL : 0;
+      const forced = p.burst > 0 ? T.BURST_ACCEL : p.exitPush > 0 ? T.ROULETTE_EXIT_ACCEL : p.activeSkill === 'stepover' || p.activeSkill === 'powershot' ? T.ACCEL_WITH_BALL : 0;
       const momentum = T.MOMENTUM && forced === 0;
       if (!momentum) approach(p, mx * top, mz * top, (forced > 0 ? forced : p.hasBall ? T.ACCEL_WITH_BALL : T.ACCEL) * dt);
       else if (len > 0) run(p, mx / len, mz / len, top * len);
@@ -2241,13 +2724,15 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     keepInside(p);
   }
 
-  const beating = (p: SimPlayer): boolean => p.activeSkill === 'roulette' || p.activeSkill === 'nutmeg';
+  const beating = (p: SimPlayer): boolean => p.activeSkill === 'roulette' || p.activeSkill === 'nutmeg' || p.activeSkill === 'airbeat';
 
   function separatePlayers(): void {
     for (let i = 0; i < n; i++) {
       const a = players[i];
+      if (a.out) continue;
       for (let j = i + 1; j < n; j++) {
         const b = players[j];
+        if (b.out) continue;
         // A rainbow flick is run through: the flicker is not held up by the body in front.
         if ((a.activeSkill === 'rainbow' || b.activeSkill === 'rainbow') && a.team !== b.team) continue;
         // Beaten by a spin or a nutmeg: a shoulder's width is enough to get by.
@@ -2297,7 +2782,41 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     return Math.abs(z) < ghw - T.POST_RADIUS - 0.02 && y < gh - T.POST_RADIUS;
   }
 
+  /** The ball rises and falls in front of the one who keeps it up. */
+  function keepUp(o: SimPlayer): void {
+    const tx = o.x + Math.sin(o.facing) * T.JUGGLE_DIST;
+    const tz = o.z + Math.cos(o.facing) * T.JUGGLE_DIST;
+    const k = 1 - Math.exp(-T.JUGGLE_RATE * dt);
+    const ox = ball.x;
+    const oz = ball.z;
+    const bx = ox + o.vx * dt;
+    const bz = oz + o.vz * dt;
+    ball.x = clamp(bx + (tx - bx) * k, -(hl - R), hl - R);
+    ball.z = clamp(bz + (tz - bz) * k, -(hw - R), hw - R);
+    ball.vx = (ball.x - ox) / dt;
+    ball.vz = (ball.z - oz) / dt;
+    ball.vy -= T.GRAVITY * dt;
+    ball.y += ball.vy * dt;
+    o.dribblePhase = clamp((T.JUGGLE_VY - ball.vy) / (2 * T.JUGGLE_VY), 0, 0.999);
+    if (ball.vy < 0 && ball.y <= T.JUGGLE_LOW) {
+      if (o.juggleLeft <= 0) {
+        o.juggling = false;
+        o.dribblePhase = 0;
+        return;
+      }
+      o.juggleLeft--;
+      o.dribblePhase = 0;
+      ball.y = T.JUGGLE_LOW;
+      ball.vy = T.JUGGLE_VY;
+      emit('juggle', o.index, -1, o.team, 0);
+    }
+  }
+
   function dribble(o: SimPlayer): void {
+    if (o.juggling) {
+      keepUp(o);
+      return;
+    }
     const sp = hyp(o.vx, o.vz);
     const ctrl = a01(o.attrs.dribbling);
     let dist: number = T.DRIBBLE_DIST;
@@ -2339,10 +2858,17 @@ export function createMatchSim(setup: SimSetup): MatchSim {
 
     ball.x = bx;
     ball.z = bz;
-    ball.y = R;
     ball.vx = (bx - ox) / dt;
     ball.vz = (bz - oz) / dt;
-    ball.vy = 0;
+    if (ball.y > R) {
+      // Still coming down to the feet.
+      ball.vy -= T.GRAVITY * dt;
+      ball.y += ball.vy * dt;
+    }
+    if (ball.y <= R) {
+      ball.y = R;
+      ball.vy = 0;
+    }
   }
 
   function wallHit(speed: number): void {
@@ -2623,7 +3149,13 @@ export function createMatchSim(setup: SimSetup): MatchSim {
   }
 
   function scoreGoal(team: 0 | 1): void {
-    world.score[team]++;
+    let worth = 1;
+    if (rules === 'panna') {
+      worth = PANNA_POINTS.goal + world.bank[team];
+      world.bank[0] = 0;
+      world.bank[1] = 0;
+    }
+    world.score[team] += worth;
     let scorer = -1;
     if (ball.lastTouchTeam === team || stats.playTime - teamTouchTime[team] <= T.SCORER_WINDOW) {
       scorer = teamTouch[team];
@@ -2651,7 +3183,22 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     timers.call = 0;
     world.phase = 'goal';
     timers.phase = T.GOAL_PAUSE;
-    emit('goal', scorer, assist, team, 0);
+    emit('goal', scorer, assist, team, worth);
+    if (rules === 'lastman') {
+      leaving = pickLeaver(team, scorer, assist);
+      if (leaving >= 0) emit('out', leaving, -1, team, order[team].length - 1);
+    }
+  }
+
+  /** The scorer walks off; the user never does before the last goal, so for them it is the one who set it up, or another. */
+  function pickLeaver(team: 0 | 1, scorer: number, assist: number): number {
+    const list = order[team];
+    if (list.length === 1) return list[0].index;
+    for (const i of [scorer, assist]) {
+      if (i >= 0 && players[i].team === team && !players[i].isUser && !players[i].out) return i;
+    }
+    for (const p of list) if (!p.isUser) return p.index;
+    return -1;
   }
 
   /** True when a goal was scored. */
@@ -2751,6 +3298,19 @@ export function createMatchSim(setup: SimSetup): MatchSim {
   }
 
   function setupKickoff(kickTeam: 0 | 1): void {
+    if (leaving >= 0) {
+      const p = players[leaving];
+      leaving = -1;
+      if (p.hasBall) releaseBall(p);
+      p.out = true;
+      p.human = false;
+      p.x = 0;
+      p.z = OUT_Z + p.index * 10;
+      p.vx = 0;
+      p.vz = 0;
+      order[p.team] = order[p.team].filter((q) => q !== p);
+      shapeTeam(p.team);
+    }
     for (let i = 0; i < n; i++) {
       const p = players[i];
       if (p.hasBall) releaseBall(p);
@@ -2765,7 +3325,13 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       p.skillTime = 0;
       p.stance = false;
       p.stanceUsed = 0;
+      p.stanceTime = 0;
       p.shield = 1;
+      p.burst = 0;
+      p.juggling = false;
+      p.jockey = false;
+      p.facedBy = -1;
+      p.trickOn = -1;
       p.sprinting = false;
       p.feeder = -1;
       p.stamina = Math.min(1, p.stamina + T.KICKOFF_STAMINA_BONUS);
@@ -2852,11 +3418,15 @@ export function createMatchSim(setup: SimSetup): MatchSim {
   function stepCoast(): void {
     for (let i = 0; i < n; i++) {
       const p = players[i];
+      if (p.out) continue;
       tickTimers(p);
       if (p.stun > 0) p.stun = Math.max(0, p.stun - dt);
       p.lungeTime = 0;
       p.sprinting = false;
       p.stance = false;
+      p.jockey = false;
+      p.burst = 0;
+      endJuggle(p);
       if (p.activeSkill !== null) {
         p.activeSkill = null;
         p.skillTime = 0;
@@ -2909,7 +3479,9 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     if (brains[1]) brains[1].beginFrame(world, dt);
     for (let i = 0; i < n; i++) {
       const p = players[i];
-      if (p.human) {
+      if (p.out) {
+        intents[i] = idleIntent;
+      } else if (p.human) {
         intents[i] = humanIntent;
       } else {
         const brain = brains[p.team];
@@ -2925,8 +3497,9 @@ export function createMatchSim(setup: SimSetup): MatchSim {
         const done = applyAction(p, it.action, it);
         if (done && it === humanIntent) humanIntent.action = null;
       }
+      if (p.juggling) tryAirBeat(p, it);
     }
-    for (let i = 0; i < n; i++) movePlayer(players[i], intents[i]);
+    for (let i = 0; i < n; i++) if (!players[i].out) movePlayer(players[i], intents[i]);
     separatePlayers();
     for (let i = 0; i < n; i++) {
       const p = players[i];
@@ -2936,8 +3509,10 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     stepBall();
     if (world.phase !== 'play') return;
 
-    if (ball.owner >= 0) stats.team[players[ball.owner].team].possession += dt;
-    else stats.looseTime += dt;
+    if (ball.owner >= 0) {
+      stats.team[players[ball.owner].team].possession += dt;
+      watchBeats(players[ball.owner]);
+    } else stats.looseTime += dt;
     safetyNet();
   }
 
@@ -3008,9 +3583,24 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       return p !== undefined && p.hasBall && solveWall(p, moveX, moveZ);
     },
 
+    flickOn(index, moveX, moveZ) {
+      const p = players[index];
+      if (!p || !p.hasBall || p.juggling || p.activeSkill !== null || p.moveCooldown[FLICK] > 0 || p.moveCooldown[AIR] > 0) return false;
+      const len = hyp(moveX, moveZ);
+      const ax = len > 0.25 ? moveX / len : Math.sin(p.facing);
+      const az = len > 0.25 ? moveZ / len : Math.cos(p.facing);
+      for (let i = 0; i < n; i++) {
+        const q = players[i];
+        if (q.team === p.team || !q.jockey) continue;
+        const d = hyp(q.x - p.x, q.z - p.z);
+        if (d < T.AIR_LIT && ((q.x - p.x) * ax + (q.z - p.z) * az) / Math.max(0.01, d) > T.MEG_LIT_COS) return true;
+      }
+      return false;
+    },
+
     callForBall(index) {
       const p = players[index];
-      if (!p || world.phase !== 'play' || p.hasBall) return;
+      if (!p || p.out || world.phase !== 'play' || p.hasBall) return;
       world.callerId = p.id;
       timers.call = T.CALL_TIME;
       emit('call', index, -1, p.team, 0);

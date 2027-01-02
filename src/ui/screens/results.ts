@@ -4,8 +4,9 @@
  * A tap while the numbers are still counting jumps to the end.
  * Ways out: Continue (match), Retry or Done (minigame).
  */
-import type { MatchResult, MinigameResult, XpAward } from '../../core/contracts';
+import type { MatchResult, MatchRules, MinigameResult, XpAward } from '../../core/contracts';
 import { FIXTURES } from '../../data/fixtures';
+import { RULES } from '../../data/rules';
 import { btn, clamp01, el } from '../dom';
 import type { Modal, Shell } from '../shell';
 
@@ -176,6 +177,20 @@ function resultShell(extraClass: string): { root: HTMLElement; sheet: HTMLElemen
   return { root, sheet, head, body, foot };
 }
 
+/** What the two scores count. */
+const SCORE_UNIT: Record<MatchRules, string> = { goals: 'goals', panna: 'points', lastman: 'goals' };
+
+const count = (n: number, one: string, more: string): string => `${n} ${n === 1 ? one : more}`;
+
+/** One line under the score. Empty when there is nothing to add. */
+function matchMood(result: MatchResult, rules: MatchRules, target: number): string {
+  if (result.forfeited) return 'The court will still be there tomorrow.';
+  if (rules === 'lastman' && Math.max(result.goalsFor, result.goalsAgainst) >= target) {
+    return result.won ? 'Your whole side scored and walked off.' : 'Their whole side walked off first.';
+  }
+  return result.won ? '' : 'Shake it off. Every loss teaches the feet something.';
+}
+
 export function showMatchResult(
   shell: Shell,
   result: MatchResult,
@@ -200,16 +215,28 @@ export function showMatchResult(
     el('span', 'kb-result__team', fixture ? fixture.opponent.name : 'Opponents'),
   );
   ui.head.appendChild(line);
+  const rules = result.rules ?? 'goals';
+  if (rules !== 'goals') {
+    ui.head.appendChild(el('p', 'kb-result__unit', `${SCORE_UNIT[rules]} · ${RULES[rules].name}`));
+  }
+
+  const stats = el('div', 'kb-result__stats');
+  const addStat = (n: number | undefined, one: string, more: string): void => {
+    if (!n || n <= 0) return;
+    const stat = el('span', 'kb-result__stat');
+    stat.append(el('b', undefined, String(n)), el('span', undefined, n === 1 ? one : more));
+    stats.appendChild(stat);
+  };
+  addStat(result.style, 'style point', 'style points');
+  addStat(result.beats, 'opponent beaten', 'opponents beaten');
+  addStat(result.pannas, 'panna', 'pannas');
+  if (stats.childElementCount > 0) ui.head.appendChild(stats);
 
   const parts: string[] = [];
-  if (result.playerGoals > 0) parts.push(`${result.playerGoals} ${result.playerGoals === 1 ? 'goal' : 'goals'}`);
-  if (result.playerAssists > 0) parts.push(`${result.playerAssists} ${result.playerAssists === 1 ? 'assist' : 'assists'}`);
+  if (result.playerGoals > 0) parts.push(count(result.playerGoals, 'goal', 'goals'));
+  if (result.playerAssists > 0) parts.push(count(result.playerAssists, 'assist', 'assists'));
   const mine = parts.length > 0 ? `You: ${parts.join(' and ')}.` : '';
-  const mood = result.won
-    ? ''
-    : result.forfeited
-      ? 'The court will still be there tomorrow.'
-      : 'Shake it off. Every loss teaches the feet something.';
+  const mood = matchMood(result, rules, fixture?.targetGoals ?? Infinity);
   const sub = [mine, mood].filter((s) => s.length > 0).join(' ');
   if (sub) ui.head.appendChild(el('p', 'kb-result__sub', sub));
 

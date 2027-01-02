@@ -15,6 +15,8 @@ const HEY: Mouth = [640, 1650, 430, 2250];
 const AH: Mouth = [620, 1050, 820, 1300];
 const YEAH: Mouth = [420, 2150, 780, 1500];
 const WOO: Mouth = [430, 900, 520, 1050];
+/** Lips rounding: it opens a little like "oh" and closes to "oo". */
+const OOH: Mouth = [470, 900, 370, 760];
 
 const SHOUTS: readonly Mouth[] = [OI, HEY, AH];
 const CHEERS: readonly Mouth[] = [YEAH, WOO];
@@ -87,6 +89,42 @@ export function cheer(v: Voice, people: number, at: number, dur: number, level: 
     o.frequency.linearRampToValueAtTime(hz(v, f * 0.82), end);
     o.connect(g);
     g.connect(mouths[i % 2]);
+  }
+}
+
+/**
+ * "Ooh!": the few people at the side of the court, impressed. All of them make the same
+ * sound and mean the same thing, so unlike a cheer they move as one: up together, a moment
+ * at the top, and down again. Only the pitch of each voice and a few hundredths of a second
+ * tell them apart. The pitches lie about a tone and a half apart: closer together, two voices
+ * growl against each other.
+ */
+export function ooh(v: Voice, people: number, at: number, dur: number, level: number, dest: AudioNode = v.out): void {
+  const t = v.t + at;
+  const into = mouth(v, OOH, t, dur * 0.6, dest);
+  const each = level / Math.sqrt(people);
+  const key = rand(0.95, 1.05);
+  for (let i = 0; i < people; i++) {
+    // From a grown man at the back to a kid at the fence.
+    const f = 158 * key * Math.pow(2.25, (i + rand(-0.12, 0.12)) / Math.max(1, people - 1));
+    const start = t + (i === 0 ? 0 : rand(0.01, 0.06));
+    const end = t + dur - rand(0, 0.05);
+    const len = end - start;
+    const top = start + len * rand(0.36, 0.44);
+    const g = vGain(v);
+    g.gain.setValueAtTime(0, start);
+    g.gain.linearRampToValueAtTime(each * 0.75, start + 0.07);
+    g.gain.linearRampToValueAtTime(each, top);
+    g.gain.linearRampToValueAtTime(each * 0.6, start + len * 0.68);
+    g.gain.linearRampToValueAtTime(each * 0.15, start + len * 0.9);
+    g.gain.linearRampToValueAtTime(0, end);
+    const o = vOsc(v, 'sawtooth', f, start, end + 0.02);
+    o.frequency.setValueAtTime(hz(v, f * 0.84), start);
+    o.frequency.linearRampToValueAtTime(hz(v, f * 1.16), top);
+    o.frequency.linearRampToValueAtTime(hz(v, f * 1.1), start + len * 0.55);
+    o.frequency.linearRampToValueAtTime(hz(v, f * 0.8), end);
+    o.connect(g);
+    g.connect(into);
   }
 }
 

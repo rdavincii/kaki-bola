@@ -9,6 +9,7 @@ import { FLAG, STEPS, flagNum, flagStr, hasRecruit, readStep, stepIndex, type St
 import { AINA, CREW, FLAVOUR, type ByStep } from './text/flavour';
 import { RECRUIT_TEXT } from './text/recruits';
 import { SKILL_TEXT } from './text/skills';
+import { TIPS, type Tip } from './text/tips';
 import type { Script } from './text/types';
 
 export interface SmallTalk {
@@ -42,6 +43,28 @@ function afterLesson(state: GameState, id: string): SmallTalk | null {
   return null;
 }
 
+/** The tips `id` can give at this point of the story, heard or not. */
+function tipsOf(state: GameState, id: string): readonly Tip[] {
+  const now = stepIndex(readStep(state));
+  return (TIPS[id] ?? []).filter((tip) => stepIndex(tip.from) <= now);
+}
+
+/** The next tip `id` has not given yet. Each is given once. */
+export function nextTip(state: GameState, id: string): SmallTalk | null {
+  for (const tip of tipsOf(state, id)) {
+    const flag = `${FLAG.heard}${id}_tip_${tip.key}`;
+    if (flagStr(state, flag) !== 'yes') return { flag, key: 'yes', script: tip.script };
+  }
+  return null;
+}
+
+/** For someone with nothing new to say: `usual` or one of their tips, in turn, one per match played. */
+export function recall(state: GameState, id: string, usual: Script): Script {
+  const tips = tipsOf(state, id);
+  const turn = state.stats.matches % (tips.length + 1);
+  return turn === 0 ? usual : tips[turn - 1].script;
+}
+
 /** What `id` says when the player just talks to them. null when they have nothing to say. */
 export function smallTalk(state: GameState, id: string): SmallTalk | null {
   const step = readStep(state);
@@ -62,8 +85,12 @@ export function smallTalk(state: GameState, id: string): SmallTalk | null {
 
   // Only for teachers who also make small talk (Uncle Raju). The others say it in their own menu.
   const table = FLAVOUR[id];
-  if (!table) return null;
-  return afterLesson(state, id) ?? byStep(id, table, step, '');
+  if (!table) return nextTip(state, id);
+  const lesson = afterLesson(state, id);
+  if (lesson) return lesson;
+  const flavour = byStep(id, table, step, '');
+  if (flavour && flagStr(state, flavour.flag) !== flavour.key) return flavour;
+  return nextTip(state, id) ?? flavour;
 }
 
 /** True when `id` has a line the player has not heard yet. */

@@ -7,6 +7,7 @@
  * is written once per frame, and only for what changed.
  */
 import type { HudMode, MatchHud, MinigameHud } from '../core/contracts';
+import { createCalls } from './calls';
 import { Flag, Num, Txt, btn, clamp01, clock, el, hex, icon } from './dom';
 import type { Shell } from './shell';
 
@@ -15,6 +16,8 @@ export interface Hud {
   setMode(mode: HudMode): void;
   setMatch(hud: Partial<MatchHud>): void;
   setMini(hud: Partial<MinigameHud>): void;
+  /** A short call-out for a trick. See UiApi.styleCall. */
+  styleCall(text: string, points: number, size: 0 | 1 | 2): void;
   /** Forget the last scene's numbers. Called when a scene is left. */
   resetScene(): void;
   /** Level, XP bar and unspent points, from the save state. */
@@ -24,6 +27,9 @@ export interface Hud {
   /** Called every frame. */
   render(): void;
 }
+
+/** Players per side, at most. */
+const MAX_PIPS = 3;
 
 function defaultMatch(): MatchHud {
   return {
@@ -39,6 +45,11 @@ function defaultMatch(): MatchHud {
     charge: 0,
     controlledName: '',
     hint: null,
+    style: 0,
+    homeBank: null,
+    awayBank: null,
+    homeLeft: null,
+    awayLeft: null,
   };
 }
 
@@ -73,6 +84,73 @@ class Bar {
       this.fill.style.transform = `scaleX(${pct / 100})`;
     }
     return pct;
+  }
+}
+
+/** Panna Rules: the points that wait under a score, and could still be lost. */
+class Bank {
+  readonly el: HTMLElement;
+  private readonly numEl: HTMLElement;
+  private readonly num: Num;
+  private readonly on: Flag;
+  private readonly risk: Flag;
+  private shown = 0;
+  constructor() {
+    this.el = el('span', 'kb-under kb-bank', 'Bank');
+    this.numEl = el('span', 'kb-bank__num');
+    this.el.appendChild(this.numEl);
+    this.num = new Num(this.numEl, (n) => (n > 0 ? `+${n}` : '0'));
+    this.on = new Flag(this.el, 'is-on');
+    this.risk = new Flag(this.el, 'is-risk');
+    this.numEl.addEventListener('animationend', () => this.numEl.classList.remove('is-pop'));
+  }
+  set(points: number | null): void {
+    this.on.set(points !== null);
+    const n = points ?? 0;
+    this.num.set(n);
+    this.risk.set(n > 0);
+    if (n > this.shown) this.numEl.classList.add('is-pop');
+    this.shown = n;
+  }
+}
+
+/** Last Man Standing: a little figure for everyone who started, faded as they leave. */
+class Pips {
+  readonly el: HTMLElement;
+  private readonly here: Flag[] = [];
+  private readonly used: Flag[] = [];
+  private readonly on: Flag;
+  private readonly last: Flag;
+  private shown: number | null = null;
+  /** The most seen since the match began: the size of the team. */
+  private total = 0;
+  constructor() {
+    this.el = el('span', 'kb-under kb-left');
+    for (let i = 0; i < MAX_PIPS; i++) {
+      const pip = el('span', 'kb-left__pip');
+      pip.appendChild(icon('person'));
+      this.here.push(new Flag(pip, 'is-here'));
+      this.used.push(new Flag(pip, 'is-on'));
+      this.el.appendChild(pip);
+    }
+    this.on = new Flag(this.el, 'is-on');
+    this.last = new Flag(this.el, 'is-last');
+  }
+  set(left: number | null): void {
+    if (left === this.shown) return;
+    this.shown = left;
+    this.on.set(left !== null);
+    if (left === null) return;
+    this.total = Math.max(this.total, left);
+    for (let i = 0; i < MAX_PIPS; i++) {
+      this.used[i].set(i < this.total);
+      this.here[i].set(i < left);
+    }
+    this.last.set(left === 1);
+  }
+  reset(): void {
+    this.total = 0;
+    this.set(null);
   }
 }
 
@@ -133,13 +211,29 @@ export function createHud(shell: Shell, onMenu: () => void, onPause: () => void)
   const awayNameEl = el('span', 'kb-score__name');
   const awayChip = el('span', 'kb-score__chip');
   away.append(awayScoreEl, awayNameEl, awayChip);
-  score.append(home, mid, away);
+  const homeBank = new Bank();
+  const awayBank = new Bank();
+  const homeLeft = new Pips();
+  const awayLeft = new Pips();
+  home.append(homeBank.el, homeLeft.el);
+  away.append(awayBank.el, awayLeft.el);
+  const styleEl = el('div', 'kb-style');
+  styleEl.appendChild(icon('star'));
+  const styleNumEl = el('span', 'kb-style__num');
+  styleEl.appendChild(styleNumEl);
+  score.append(home, mid, away, styleEl);
 
   const homeName = new Txt(homeNameEl);
   const awayName = new Txt(awayNameEl);
   const homeScore = new Num(homeScoreEl);
   const awayScore = new Num(awayScoreEl);
   const matchClock = new Num(clockEl, clock);
+  const styleNum = new Num(styleNumEl);
+  const styleOn = new Flag(styleEl, 'is-on');
+  let shownStyle = 0;
+  styleEl.addEventListener('animationend', () => styleEl.classList.remove('is-pop'));
+  /** Something hangs under the scores: the hint and the call-outs make room. */
+  const under = new Flag(score, 'is-under');
   const golden = new Flag(score, 'is-golden');
   const clockLow = new Flag(score, 'is-low');
   let shownHomeColor = -1;
@@ -201,7 +295,9 @@ export function createHud(shell: Shell, onMenu: () => void, onPause: () => void)
   const topRight = el('div', 'kb-tr');
   topRight.append(lvl, menuBtn, pauseBtn);
 
-  root.append(obj, score, miniTitleEl, miniEl, hintEl, vitals, topRight);
+  const calls = createCalls();
+
+  root.append(obj, score, miniTitleEl, miniEl, hintEl, calls.el, vitals, topRight);
 
   function showCharge(value: number): void {
     const pct = charge.set(value);
@@ -228,6 +324,19 @@ export function createHud(shell: Shell, onMenu: () => void, onPause: () => void)
     }
     if (homeScore.set(match.homeScore) && match.homeScore > 0) homeScoreEl.classList.add('is-bump');
     if (awayScore.set(match.awayScore) && match.awayScore > 0) awayScoreEl.classList.add('is-bump');
+
+    styleOn.set(match.style > 0);
+    styleNum.set(match.style);
+    if (match.style > shownStyle) styleEl.classList.add('is-pop');
+    shownStyle = match.style;
+    // null for either side hides both.
+    const banks = match.homeBank !== null && match.awayBank !== null;
+    homeBank.set(banks ? match.homeBank : null);
+    awayBank.set(banks ? match.awayBank : null);
+    const left = match.homeLeft !== null && match.awayLeft !== null;
+    homeLeft.set(left ? match.homeLeft : null);
+    awayLeft.set(left ? match.awayLeft : null);
+    under.set(banks || left);
 
     const seconds = Math.max(0, Math.ceil(match.timeLeft));
     matchClock.set(seconds);
@@ -284,6 +393,11 @@ export function createHud(shell: Shell, onMenu: () => void, onPause: () => void)
       if (h.charge !== undefined) match.charge = h.charge;
       if (h.controlledName !== undefined) match.controlledName = h.controlledName;
       if (h.hint !== undefined) match.hint = h.hint;
+      if (h.style !== undefined) match.style = h.style;
+      if (h.homeBank !== undefined) match.homeBank = h.homeBank;
+      if (h.awayBank !== undefined) match.awayBank = h.awayBank;
+      if (h.homeLeft !== undefined) match.homeLeft = h.homeLeft;
+      if (h.awayLeft !== undefined) match.awayLeft = h.awayLeft;
       dirty = true;
     },
 
@@ -299,9 +413,18 @@ export function createHud(shell: Shell, onMenu: () => void, onPause: () => void)
       dirty = true;
     },
 
+    styleCall: calls.show,
+
     resetScene(): void {
       Object.assign(match, defaultMatch());
       Object.assign(mini, defaultMini());
+      // The next match may have other team sizes, and starts without old call-outs.
+      homeLeft.reset();
+      awayLeft.reset();
+      // A minigame shares the hint line, and has nothing under its score.
+      under.set(false);
+      shownStyle = 0;
+      calls.clear();
       dirty = true;
     },
 

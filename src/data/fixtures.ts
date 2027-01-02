@@ -181,7 +181,57 @@ export const FIXTURES: Record<string, FixtureDef> = {
     xpWin: 70,
     xpLose: 25,
   },
+  pickup_panna: {
+    id: 'pickup_panna',
+    title: 'Panna Rules',
+    subtitle: 'Gelanggang Taman · 2v2',
+    kind: 'pickup',
+    rules: 'panna',
+    venue: 'kampungCourt',
+    sky: 'evening',
+    teamSize: 2,
+    opponent: {
+      name: 'Budak Panna',
+      color: 0x7a3fb0,
+      members: [
+        member('siva', 'striker', attrs(40, 36, 32, 44, 28, 40), ['stepover', 'nutmeg']),
+        member('amin', 'playmaker', attrs(38, 34, 38, 42, 32, 40), ['roulette']),
+      ],
+    },
+    difficulty: 0.3,
+    targetGoals: 15,
+    timeLimit: 180,
+    xpWin: 80,
+    xpLose: 30,
+  },
+  pickup_lastman: {
+    id: 'pickup_lastman',
+    title: 'Last Man Standing',
+    subtitle: 'Gelanggang Taman · score and walk off',
+    kind: 'pickup',
+    rules: 'lastman',
+    venue: 'kampungCourt',
+    sky: 'evening',
+    teamSize: 3,
+    opponent: {
+      name: 'Budak Taman Sebelah',
+      color: 0xf57c1f,
+      members: [
+        member('siva', 'striker', attrs(40, 38, 34, 38, 28, 40)),
+        member('amin', 'playmaker', attrs(38, 34, 40, 36, 32, 40)),
+        member('chong', 'defender', attrs(32, 30, 34, 28, 42, 36)),
+      ],
+    },
+    difficulty: 0.3,
+    targetGoals: 3,
+    timeLimit: 240,
+    xpWin: 80,
+    xpLose: 30,
+  },
 };
+
+/** The games Zul runs on the town court, the ordinary one first. */
+export const PICKUP_FIXTURES = ['pickup', 'pickup_panna', 'pickup_lastman'];
 
 /** The four story matches, in order. */
 export const STORY_MATCH_ORDER = ['match_flats', 'match_otai', 'match_school', 'match_final'];

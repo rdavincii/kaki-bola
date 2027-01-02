@@ -50,6 +50,8 @@ export const VIEW = {
   TURN_RATE: 32,
   /** The ball leaves on the tick of the press: the boot meets it this much later. */
   CONTACT_IN: 0.04,
+  /** An overhead kick needs a moment longer to get the boot up there. */
+  OVERHEAD_CONTACT_IN: 0.1,
   /** Seconds the arm stays up for a call. */
   CALL_TIME: 0.9,
   /** On the run the dribbled ball is drawn this much further ahead, clear of the boots. */
@@ -342,7 +344,8 @@ export function createMatchView(
           break;
         case 'shot':
           // The power shot has been winding up since the skill began.
-          if (e.skill !== 'powershot') rig?.playOnce('kick', undefined, opts(0, VIEW.CONTACT_IN));
+          if (e.trick === 'overhead') rig?.playOnce('overhead', undefined, opts(0, VIEW.OVERHEAD_CONTACT_IN));
+          else if (e.skill !== 'powershot') rig?.playOnce(e.trick ?? 'kick', undefined, opts(0, VIEW.CONTACT_IN));
           break;
         case 'tackle':
           rig?.playOnce('tackle');
@@ -368,6 +371,10 @@ export function createMatchView(
         case 'nutmeg':
           rig?.playOnce('nutmeg', undefined, opts(players[e.player].skillSide, VIEW.CONTACT_IN));
           if (e.other >= 0) rigs[e.other].playOnce('nutmegged');
+          break;
+        case 'airbeat':
+          rig?.playOnce('airbeat', undefined, opts(players[e.player].skillSide, VIEW.CONTACT_IN));
+          if (e.other >= 0) rigs[e.other].playOnce('lobbed');
           break;
         case 'call':
           // The arm on the camera's side, or the head would hide it.
@@ -395,6 +402,8 @@ export function createMatchView(
       for (let i = 0; i < n; i++) {
         const p = players[i];
         const rig = rigs[i];
+        rig.root.visible = !p.out;
+        if (p.out) continue;
         const x = skipBlend ? p.x : lerp(prevX[i], p.x, alpha);
         const z = skipBlend ? p.z : lerp(prevZ[i], p.z, alpha);
         drawX[i] = x;
@@ -409,7 +418,7 @@ export function createMatchView(
         rig.root.rotation.y = yaw[i];
 
         // The rig finds its own gait from how far it has moved.
-        setLoop(i, partying && speed < 1.2 ? (p.team === cheering ? 'cheer' : 'sad') : p.stance ? 'stance' : 'idle');
+        setLoop(i, partying && speed < 1.2 ? (p.team === cheering ? 'cheer' : 'sad') : p.stance ? 'stance' : p.juggling ? 'keepup' : p.jockey ? 'jockey' : 'idle');
       }
 
       // Ball.
@@ -419,7 +428,7 @@ export function createMatchView(
       let bx = skipBlend ? ball.x : lerp(f.prevBallX, ball.x, alpha);
       let bz = skipBlend ? ball.z : lerp(f.prevBallZ, ball.z, alpha);
       let ahead = 0;
-      if (owner && owner.activeSkill === null && !owner.stance) {
+      if (owner && owner.activeSkill === null && !owner.stance && !owner.juggling) {
         ahead = VIEW.BALL_AHEAD * Math.min(1, Math.sqrt(owner.vx * owner.vx + owner.vz * owner.vz) / 4);
         f.ballAheadX = Math.sin(owner.facing);
         f.ballAheadZ = Math.cos(owner.facing);
@@ -430,6 +439,7 @@ export function createMatchView(
 
       for (let i = 0; i < n; i++) {
         const p = players[i];
+        if (p.out) continue;
         const mine = owner === p;
         rigs[i].setBall(bx, by, bz, mine ? 1 : 0, mine && !p.stance ? p.dribblePhase : -1);
         rigs[i].setPlanting(p.planting);

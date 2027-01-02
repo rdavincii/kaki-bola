@@ -6,6 +6,7 @@
  * - Buttons under the right thumb: they feed input.setButton, and input.setSwipe when the
  *   thumb swipes off one. In a match they sit as in the classic mobile football layout: SPRINT
  *   big in the corner, PASS left of it, SHOOT above it, SKILL MOVE between the two.
+ * - SPRINT is held most of the time: in a match a swipe up on it goes out while it stays held.
  * - SKILL MOVE is a stick while the player has the ball: it feeds input.moveSkillStick.
  * - In free roam, a drag on the empty right side turns the camera through input.addLook.
  *
@@ -13,7 +14,7 @@
  * buttons work at the same time and each one lets go cleanly on pointercancel.
  */
 import type { ButtonConfig, ButtonId, GameContext, HudMode, SwipeDir } from '../core/contracts';
-import { clamp01, el, icon, type IconName } from './dom';
+import { Flag, Txt, clamp01, el, icon, type IconName } from './dom';
 
 const IDS: ButtonId[] = ['pass', 'shoot', 'skill', 'sprint', 'interact'];
 
@@ -53,6 +54,10 @@ const STICK_GRAB = 1.7;
 const SWIPE_TRAVEL = 0.42;
 const SWIPE_TRAVEL_MIN = 22;
 const SWIPE_MS = 220;
+/** A swipe up on SPRINT is this much steeper than it is wide. */
+const SPRINT_STEEP = 1.2;
+/** After one, this many pixels back down and the thumb can swipe again. */
+const SPRINT_BACK = 8;
 /** Travel of the skill stick, as a fraction of the button. */
 const SKILL_TRAVEL = 0.46;
 const SKILL_TRAVEL_MIN = 26;
@@ -61,6 +66,10 @@ interface Btn {
   id: ButtonId;
   el: HTMLButtonElement;
   labelEl: HTMLElement;
+  /** The tag on the top edge: what a swipe up does. */
+  upText: Txt;
+  upOn: Flag;
+  upLit: Flag;
   pid: number | null;
   label: string;
   /** null = follow the HUD mode. */
@@ -276,9 +285,7 @@ export function createControls(ctx: GameContext): Controls {
   function holdBtn(b: Btn, e: PointerEvent): void {
     b.pid = e.pointerId;
     b.size = b.el.offsetWidth || 64;
-    b.swipeX = e.clientX;
-    b.swipeY = e.clientY;
-    b.swipeT = e.timeStamp;
+    swipeFrom(b, e);
     b.swiped = false;
     capture(b.el, e.pointerId);
     setDown(b, true);
@@ -286,24 +293,57 @@ export function createControls(ctx: GameContext): Controls {
 
   /* ---------------- swipes ---------------- */
 
+  /** Measure a swipe from where the thumb is now. */
+  function swipeFrom(b: Btn, e: PointerEvent): void {
+    b.swipeX = e.clientX;
+    b.swipeY = e.clientY;
+    b.swipeT = e.timeStamp;
+  }
+
+  const swipeTravel = (b: Btn): number => Math.max(SWIPE_TRAVEL_MIN, b.size * SWIPE_TRAVEL);
+
   function trackSwipe(b: Btn, e: PointerEvent): void {
     if (b.swiped) return;
     const dx = e.clientX - b.swipeX;
     const dy = e.clientY - b.swipeY;
     const ax = Math.abs(dx);
     const ay = Math.abs(dy);
-    if (Math.max(ax, ay) >= Math.max(SWIPE_TRAVEL_MIN, b.size * SWIPE_TRAVEL)) {
+    if (Math.max(ax, ay) >= swipeTravel(b)) {
       b.swiped = true;
       const dir: SwipeDir = ay >= ax ? (dy < 0 ? 'up' : 'down') : dx < 0 ? 'left' : 'right';
       ctx.input.setSwipe(b.id, dir);
       return;
     }
     // A thumb that drifts while it holds is not a swipe: measure from where it is now.
-    if (e.timeStamp - b.swipeT > SWIPE_MS) {
-      b.swipeX = e.clientX;
-      b.swipeY = e.clientY;
-      b.swipeT = e.timeStamp;
+    if (e.timeStamp - b.swipeT > SWIPE_MS) swipeFrom(b, e);
+  }
+
+  /**
+   * SPRINT: only a quick, steep swipe up counts, and only in a match. The thumb stays down for
+   * seconds, so one press can hold several swipes, but one stroke is never two of them.
+   */
+  function trackSprint(b: Btn, e: PointerEvent): void {
+    if (mode !== 'match') return;
+    const up = b.swipeY - e.clientY;
+    const rested = e.timeStamp - b.swipeT > SWIPE_MS;
+    if (b.swiped) {
+      // The stroke is over when the thumb rests or comes back down.
+      if (rested || up <= -SPRINT_BACK) {
+        b.swiped = false;
+        swipeFrom(b, e);
+      } else if (up > 0) {
+        swipeFrom(b, e);
+      }
+      return;
     }
+    if (up >= swipeTravel(b) && up > Math.abs(e.clientX - b.swipeX) * SPRINT_STEEP) {
+      b.swiped = true;
+      swipeFrom(b, e);
+      ctx.input.setSwipe('sprint', 'up');
+      return;
+    }
+    // Measure from the lowest point, and from where a drifting thumb is now.
+    if (rested || up < 0) swipeFrom(b, e);
   }
 
   /** The thumb slid from Pass onto Sprint: the pass goes, the run starts. */
@@ -314,6 +354,8 @@ export function createControls(ctx: GameContext): Controls {
     if (Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2) > r.width / 2) return false;
     releaseBtn(from);
     holdBtn(to, e);
+    // The slide itself is not a swipe: the thumb has to settle first.
+    to.swiped = true;
     return true;
   }
 
@@ -350,10 +392,17 @@ export function createControls(ctx: GameContext): Controls {
     const labelEl = el('span', 'kb-pbtn__label', DEFAULT_LABEL[id]);
     node.append(icon(ICON[id]), labelEl);
     if (id === 'skill') node.append(el('i', 'kb-arrow is-up'), el('i', 'kb-arrow is-right'), el('i', 'kb-arrow is-down'), el('i', 'kb-arrow is-left'));
+    const upEl = el('span', 'kb-up');
+    const upLabel = el('span', 'kb-up__label');
+    upEl.append(el('i', 'kb-up__arrow'), upLabel);
+    node.appendChild(upEl);
     const b: Btn = {
       id,
       el: node,
       labelEl,
+      upText: new Txt(upLabel),
+      upOn: new Flag(upEl, 'is-on'),
+      upLit: new Flag(upEl, 'is-lit'),
       pid: null,
       label: DEFAULT_LABEL[id],
       cfgVisible: null,
@@ -400,6 +449,10 @@ export function createControls(ctx: GameContext): Controls {
         if (id === 'pass' && slideToSprint(b, e)) return;
         trackSwipe(b, e);
       });
+    } else if (id === 'sprint') {
+      node.addEventListener('pointermove', (e) => {
+        if (e.pointerId === b.pid) trackSprint(b, e);
+      });
     }
     const end = (e: PointerEvent): void => {
       if (e.pointerId === b.pid) releaseBtn(b);
@@ -441,6 +494,12 @@ export function createControls(ctx: GameContext): Controls {
     if (note) noteEl.textContent = note.text;
     noteEl.classList.toggle('is-on', note !== null);
     noteEl.classList.toggle('is-no', note !== null && !note.ok);
+  }
+
+  function setUp(b: Btn, up: { label: string; lit: boolean } | null): void {
+    if (up) b.upText.set(up.label);
+    b.upOn.set(up !== null);
+    b.upLit.set(up !== null && up.lit);
   }
 
   function setEnabled(b: Btn, enabled: boolean): void {
@@ -496,6 +555,7 @@ export function createControls(ctx: GameContext): Controls {
         if (c.stick !== undefined && b.id === 'skill') setStick(c.stick);
         if (c.note !== undefined) setNote(c.note);
         if (c.lit !== undefined) b.el.classList.toggle('is-lit', c.lit);
+        if (c.up !== undefined) setUp(b, c.up);
       }
       if (visibilityChanged) applyVisibility();
     },
@@ -507,6 +567,8 @@ export function createControls(ctx: GameContext): Controls {
         setEnabled(b, true);
         b.cfgVisible = null;
         b.cooldown = 0;
+        b.el.classList.remove('is-lit');
+        setUp(b, null);
       }
       setStick(true);
       setNote(null);

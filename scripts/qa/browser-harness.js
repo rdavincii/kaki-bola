@@ -103,7 +103,7 @@ async function tp(x, z, yaw = 0, settle = 90) {
 }
 
 /** Start a fixture directly, with the opponent's bench as stand-in teammates. */
-async function match(fixtureId, over = {}) {
+async function match(fixtureId, over = {}, settle = 400) {
   const { ctx, go, FIXTURES } = kb();
   const f = FIXTURES[fixtureId];
   const me = ctx.progression.playerMember();
@@ -112,11 +112,32 @@ async function match(fixtureId, over = {}) {
     fixtureId: f.id, title: f.title, kind: f.kind, venue: f.venue, sky: f.sky, teamSize: f.teamSize,
     home: { name: 'Test', color: me.look?.kitColor ?? 0xe23d28, members: [me, ...mates].slice(0, f.teamSize) },
     away: { name: f.opponent.name, color: f.opponent.color, members: f.opponent.members.slice(0, f.teamSize) },
-    difficulty: f.difficulty, targetGoals: 5, timeLimit: 240, controlMode: 'player', ...over,
+    rules: f.rules ?? 'goals', difficulty: f.difficulty, targetGoals: f.rules ? f.targetGoals : 5, timeLimit: 240, controlMode: 'player', ...over,
   };
   await until(go('match', setup));
-  await frames(400);
+  await frames(settle);
   return info();
+}
+
+/**
+ * Put the user at (x, z) with the ball (or an opponent, with `away` true) and one opponent `gap`
+ * metres in front, everybody else far off and stunned. shut: that opponent keeps the legs shut and stands.
+ */
+function duel({ x = -2, z = 0, gap = 1.7, shut = null, away = false } = {}) {
+  const sim = window.__kbMatch;
+  const w = sim.world;
+  const foe = w.players.find((p) => p.team === 1 && !p.out);
+  const me = w.players[0];
+  for (const p of w.players) Object.assign(p, { hasBall: false, lock: 0, noTouch: 0, stun: p === me || p === foe ? 0 : 99, vx: 0, vz: 0 });
+  w.players.forEach((p, i) => p !== me && p !== foe && Object.assign(p, { x: -w.pitch.halfLength + 1, z: w.pitch.halfWidth - 1 - i * 1.1 }));
+  Object.assign(me, { x, z, facing: Math.PI / 2 });
+  Object.assign(foe, { x: x + gap, z, facing: -Math.PI / 2 });
+  w.ball.owner = -1;
+  w.ball.ownerId = null;
+  const on = away ? foe : me;
+  Object.assign(w.ball, { x: on.x + (away ? -0.35 : 0.35), z, y: 0.14, vx: 0, vy: 0, vz: 0 });
+  if (shut !== null) sim.setBrain(1, { reset() {}, beginFrame() {}, decide: () => ({ moveX: 0, moveZ: 0, sprint: false, action: null, jockey: shut }) });
+  return sim;
 }
 
 function info() {
@@ -130,4 +151,4 @@ function info() {
   };
 }
 
-window.t = { frames, until, key, talk, start, tp, match, info, errs, sleep };
+window.t = { duel, frames, until, key, talk, start, tp, match, info, errs, sleep };

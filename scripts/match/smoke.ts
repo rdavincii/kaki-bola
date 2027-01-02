@@ -53,7 +53,7 @@ interface Fake {
   ctx: GameContext;
   results: MatchResult[];
   hud: Partial<MatchHud>;
-  counts: { hud: number; buttons: number; banners: number; sfx: number; oneShots: number; ringCalls: number; stateCalls: number };
+  counts: { hud: number; buttons: number; banners: number; sfx: number; oneShots: number; ringCalls: number; stateCalls: number; calls: number; style: number };
   banners: string[];
   ballRoot: THREE.Group;
   rigs: { root: THREE.Group; disposed: boolean }[];
@@ -67,7 +67,7 @@ interface Fake {
 function makeFake(): Fake {
   const results: MatchResult[] = [];
   const hud: Partial<MatchHud> = {};
-  const counts = { hud: 0, buttons: 0, banners: 0, sfx: 0, oneShots: 0, ringCalls: 0, stateCalls: 0 };
+  const counts = { hud: 0, buttons: 0, banners: 0, sfx: 0, oneShots: 0, ringCalls: 0, stateCalls: 0, calls: 0, style: 0 };
   const banners: string[] = [];
   const rigs: { root: THREE.Group; disposed: boolean }[] = [];
   const blocking = { value: false };
@@ -173,6 +173,11 @@ function makeFake(): Fake {
       Object.assign(hud, patch);
     },
     setMinigameHud() {},
+    styleCall(text: string, points: number) {
+      counts.calls++;
+      if (!text || !(points > 0)) fail(`style call "${text}" for ${points} points`);
+      counts.style += points;
+    },
     toast() {},
     banner(title: string, sub?: string) {
       counts.banners++;
@@ -289,6 +294,7 @@ function makeSetup(fixtureId: string, venue: VenueId, controlMode: ControlMode):
     teamSize: fixture.teamSize,
     home: { name: 'Kaki Bola FC', color: 0xe23d28, members: [user, ...mates].slice(0, fixture.teamSize) },
     away: { ...fixture.opponent, members: fixture.opponent.members.slice(0, fixture.teamSize) },
+    rules: fixture.rules,
     difficulty: fixture.difficulty,
     targetGoals: fixture.targetGoals,
     timeLimit: fixture.timeLimit,
@@ -332,7 +338,8 @@ function driveBot(fake: Fake, rnd: () => number, hl: number, me: THREE.Object3D 
     else if (inp.down.shoot) inp.down.shoot = rnd() < 0.9;
     inp.down.pass = !nearGoal && rnd() < 0.012;
     inp.down.skill = rnd() < 0.01;
-    inp.down.sprint = gx > 9;
+    // Presses on SPRINT are swipes now and then: some of them flick the ball up.
+    inp.down.sprint = gx > 9 && frame % 50 > 4;
   } else {
     const len = Math.hypot(bx, bz) || 1;
     inp.moveX = bx / len;
@@ -464,6 +471,13 @@ function playScene(fixtureId: string, venue: VenueId, mode: ControlMode, seed: n
       if (result.goalsFor === result.goalsAgainst) fail(`${tag}: match finished level`);
       if (result.playerGoals > result.goalsFor) fail(`${tag}: more player goals than team goals`);
     }
+    if ((result.rules ?? 'goals') !== (setup.rules ?? 'goals')) fail(`${tag}: wrong rules in the result`);
+    if (!result.forfeited && result.style !== fake.counts.style) fail(`${tag}: ${result.style} style points in the result, ${fake.counts.style} called out`);
+    if ((result.pannas ?? 0) > (result.beats ?? 0)) fail(`${tag}: more pannas than opponents beaten`);
+    const bank = fake.hud.homeBank;
+    const left = fake.hud.homeLeft;
+    if ((setup.rules === 'panna') !== (typeof bank === 'number') || (setup.rules === 'lastman') !== (typeof left === 'number')) fail(`${tag}: the HUD shows the wrong counters (bank ${bank}, left ${left})`);
+    if (setup.rules === 'lastman' && left !== setup.teamSize - result.goalsFor) fail(`${tag}: ${left} players left after ${result.goalsFor} goals`);
     if (result.fixtureId !== fixtureId) fail(`${tag}: wrong fixture id in the result`);
   }
   if (offScreen > 0) fail(`${tag}: the ball was off screen for ${offScreen} frames`);
@@ -479,8 +493,8 @@ function playScene(fixtureId: string, venue: VenueId, mode: ControlMode, seed: n
   // A second exit and a re-enter must be harmless.
   scene.exit();
 
-  const r = result ? `${result.goalsFor}-${result.goalsAgainst} ${result.won ? 'won' : result.forfeited ? 'forfeit' : 'lost'} in ${result.duration}s, user ${result.playerGoals}g ${result.playerAssists}a` : 'NO RESULT';
-  return `${tag.padEnd(44)} ${r.padEnd(40)} venue ${String(venueStats.meshes).padStart(2)} draws / ${String(Math.round(venueStats.tris)).padStart(5)} tris, scene ${own.meshes} draws · hud ${hudRate.toFixed(3)}/frame · buttons ${buttonRate.toFixed(3)}/frame · banners ${fake.counts.banners} · sfx ${fake.counts.sfx}`;
+  const r = result ? `${result.goalsFor}-${result.goalsAgainst} ${result.won ? 'won' : result.forfeited ? 'forfeit' : 'lost'} in ${result.duration}s, user ${result.playerGoals}g ${result.playerAssists}a, style ${result.style}, beaten ${result.beats}` : 'NO RESULT';
+  return `${tag.padEnd(44)} ${r.padEnd(66)} venue ${String(venueStats.meshes).padStart(2)} draws / ${String(Math.round(venueStats.tris)).padStart(5)} tris, scene ${own.meshes} draws · hud ${hudRate.toFixed(3)}/frame · buttons ${buttonRate.toFixed(3)}/frame · banners ${fake.counts.banners} · sfx ${fake.counts.sfx}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -670,6 +684,10 @@ if (!only || only === 'matches') {
   }
   console.log('  ' + playScene('duel_adi', 'kampungCourt', 'player', seed++, null));
   console.log('  ' + playScene('duel_yana', 'rooftopCage', 'team', seed++, null));
+  for (const mode of ['player', 'team'] as ControlMode[]) {
+    console.log('  ' + playScene('pickup_panna', 'kampungCourt', mode, seed++, null));
+    console.log('  ' + playScene('pickup_lastman', 'kampungCourt', mode, seed++, null));
+  }
   console.log('  ' + playScene('match_final', 'rivalTurf', 'player', seed++, 900));
   console.log('  ' + playScene('match_flats', 'rooftopCage', 'team', seed++, 30));
 }

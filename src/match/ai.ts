@@ -39,7 +39,7 @@
  */
 import { BALL_RADIUS } from '../core/contracts';
 import type { Position, SkillId } from '../core/contracts';
-import { TUNE, stanceOdds } from './sim';
+import { TUNE, juggleOdds, stanceOdds } from './sim';
 import type { AiBrain, AiOptions, MBall, MPlayer, MatchWorld, PlayerIntent } from './types';
 
 type Pair = readonly [number, number];
@@ -309,6 +309,31 @@ export const AI = {
   STANCE_WAIT: pair(1.8, 1),
   EASE_STANCE_WAIT: 0.8,
 
+  /**
+   * One-on-one, close to a carrier who is not running, a defender may shut their legs: no way
+   * through, but slow feet. SHUT_LEGS is the chance, drawn again every SHUT_EVERY seconds. Whoever
+   * has just been nutmegged keeps them shut more often, whoever was lobbed opens them: SHUT_LEARNT
+   * is that chance for MEMORY seconds (and 1 minus it after a lob).
+   */
+  SHUT_LEGS: pair(0.1, 0.55),
+  SHUT_LEARNT: 0.85,
+  SHUT_EVERY: 1.7,
+  SHUT_RANGE: 2.5,
+  SHUT_CARRIER_SPEED: 3.4,
+  MEMORY: 12,
+  /** Chance per look of flicking the ball up in front of shut legs. */
+  FLICK_WILL: pair(0.1, 0.9),
+  /**
+   * Panna Rules. The shot a player waits for: pickier with an empty bank, less so with every point
+   * in either bank. Defenders are worth taking on, and the AI nutmegs too, this often per look.
+   */
+  PANNA_BAR: 1.3,
+  PANNA_BAR_OWN: 0.13,
+  PANNA_BAR_THEIRS: 0.07,
+  PANNA_BAR_MIN: 0.6,
+  PANNA_DANGER: 0.65,
+  PANNA_MEG: pair(0.1, 0.4),
+
   /* ---- covering and marking ---- */
   /** The cover stands this share of the way from our goal to the ball, between these limits. */
   COVER_FRAC: pair(0.26, 0.3),
@@ -502,6 +527,7 @@ const MAX_PLAYERS = 8;
 /** Aims tried across the goal mouth, as a share of the usable half width. */
 const AIMS = [0, -0.45, 0.45, -0.8, 0.8];
 
+const FLICK_ACTION: { type: 'flick' } = { type: 'flick' };
 const TACKLE_ACTION: { type: 'tackle' } = { type: 'tackle' };
 
 /** Seeds for the brains' own random numbers. null = a fresh seed per brain. */
@@ -565,6 +591,12 @@ interface Mem {
   tackleCd: number;
   /** Seconds left of watching a street stance before a go at the ball, -1 = there is none. */
   stanceWait: number;
+  /** Legs shut in front of a carrier, and seconds until that is decided again. */
+  shut: boolean;
+  shutTime: number;
+  /** Nutmegged (1) or lobbed (-1) not long ago, and seconds until it is forgotten. */
+  learnt: number;
+  learntTime: number;
   /** Personal positioning error, -1..1 on two axes. */
   noiseX: number;
   noiseZ: number;
@@ -614,6 +646,10 @@ function makeMem(p: MPlayer, index: number): Mem {
     fooled: false,
     tackleCd: 0.5,
     stanceWait: -1.5,
+    shut: false,
+    shutTime: 0.5,
+    learnt: 0,
+    learntTime: 0.5,
     noiseX: 0.5,
     noiseZ: 0.5,
     noiseTimer: 0.5,
@@ -681,6 +717,9 @@ export function createAi(opts: AiOptions): AiBrain {
     stanceWait: at(AI.STANCE_WAIT) + AI.EASE_STANCE_WAIT * ease,
     rashRange: at(AI.RASH_RANGE),
     readSkill: at(AI.READ_SKILL),
+    shutLegs: at(AI.SHUT_LEGS) * (1 - ease),
+    flickWill: at(AI.FLICK_WILL) * (1 - ease),
+    pannaMeg: at(AI.PANNA_MEG),
     coverFrac: at(AI.COVER_FRAC),
     coverMax: at(AI.COVER_MAX),
     markDist: at(AI.MARK_DIST),
@@ -730,6 +769,8 @@ export function createAi(opts: AiOptions): AiBrain {
   /** Team state for this tick. */
   const S = {
     dt: 0.5,
+    /** Players on the pitch when the brain last looked who is there. */
+    onPitch: 0,
     posture: ATTACK,
     owner: null as MPlayer | null,
     /** Where the ball is, or where a loose ball will first be reached. */
@@ -790,6 +831,12 @@ export function createAi(opts: AiOptions): AiBrain {
   const obHalf = new Float64Array(MAX_PLAYERS);
   const OB = { n: 0 };
 
+  function onPitch(world: MatchWorld): number {
+    let count = 0;
+    for (let i = 0; i < world.players.length; i++) if (!world.players[i].out) count++;
+    return count;
+  }
+
   function bind(world: MatchWorld): void {
     bound = world;
     players = world.players;
@@ -797,8 +844,11 @@ export function createAi(opts: AiOptions): AiBrain {
     mates.length = 0;
     foes.length = 0;
     mems.length = 0;
+    S.onPitch = onPitch(world);
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
+      // Last Man Standing: they have walked off.
+      if (p.out) continue;
       if (p.team === team) {
         mates.push(p);
         mems.push(makeMem(p, i));
@@ -1624,7 +1674,8 @@ export function createAi(opts: AiOptions): AiBrain {
     const reach = hyp(ball.x - c.x, ball.z - c.z) - T.DRIBBLE_DIST;
     ch += clamp(reach / 0.6, 0, 1) * T.TACKLE_LOOSE_BONUS;
     if (c.lock > 0 || c.activeSkill === 'powershot') ch += T.TACKLE_BUSY_BONUS;
-    ch += stanceOdds(c, ball, me.x, me.z);
+    ch += stanceOdds(c, ball, me.x, me.z) + juggleOdds(c, ball);
+    if (me.jockey) ch += T.JOCKEY_TACKLE;
     Q.odds = clamp(ch, T.TACKLE_MIN, T.TACKLE_MAX);
   }
 
@@ -1826,8 +1877,23 @@ export function createAi(opts: AiOptions): AiBrain {
       if (me.stamina > 0.03) it.sprint = true;
       return;
     }
+    if (c !== null) it.jockey = shutLegs(mem, c);
     const dj = hyp(jx - me.x, jz - me.z);
     moveTo(mem, jx, jz, dj > K.pressSprintDist, AI.JOCKEY_ARRIVE);
+  }
+
+  /** One-on-one with a carrier who is not going anywhere: legs shut or not? */
+  function shutLegs(mem: Mem, c: MPlayer): boolean {
+    if (mem.shutTime <= 0) {
+      mem.shutTime = AI.SHUT_EVERY * (0.6 + rand() * 0.8);
+      let chance = K.shutLegs;
+      if (chance > 0 && mem.learnt > 0) chance = AI.SHUT_LEARNT;
+      else if (mem.learnt < 0) chance = Math.min(chance, 1 - AI.SHUT_LEARNT);
+      mem.shut = rand() < chance;
+    }
+    if (!mem.shut) return false;
+    const me = mem.p;
+    return hyp(ball.x - me.x, ball.z - me.z) < AI.SHUT_RANGE && hyp(c.vx, c.vz) < AI.SHUT_CARRIER_SPEED;
   }
 
   /** Stand on the line from the ball to our goal. */
@@ -2159,6 +2225,10 @@ export function createAi(opts: AiOptions): AiBrain {
     // In a duel a lane past a set defender will not stay open: take it.
     const set = duel && PR.foe !== null && PR.aheadCos > 0.25;
     let bar = set ? K.duelShotMin : K.shotMin;
+    if (bound !== null && bound.rules === 'panna') {
+      const bank = bound.bank;
+      bar *= Math.max(AI.PANNA_BAR_MIN, AI.PANNA_BAR - bank[team] * AI.PANNA_BAR_OWN - bank[team === 0 ? 1 : 0] * AI.PANNA_BAR_THEIRS);
+    }
     if (!duel && S.attackTime > K.attackPatience) bar *= clamp(1 - ((S.attackTime - K.attackPatience) / AI.ATTACK_SPAN) * (1 - AI.SHOT_MIN_FLOOR), AI.SHOT_MIN_FLOOR, 1);
     if (guess >= bar) {
       const calm = !set && PR.dist > AI.SHOT_CALM_DIST && dist > AI.SHOT_CLOSE && guess < AI.SHOT_GREAT && mem.held < AI.SHOT_HOLD_MAX;
@@ -2241,10 +2311,24 @@ export function createAi(opts: AiOptions): AiBrain {
   function trySkill(mem: Mem): boolean {
     const me = mem.p;
     const it = mem.intent;
-    if (me.skills.length === 0 || me.skillCooldown > 0 || me.activeSkill !== null || me.lock > 0) return false;
+    if (me.skillCooldown > 0 || me.activeSkill !== null || me.lock > 0) return false;
     const f = PR.foe;
     if (f === null) return false;
     const d = PR.dist;
+    if (f.jockey && d > 1 && d < T.AIR_RANGE - 0.2 && PR.aheadCos > 0.3 && rand() < K.flickWill) {
+      // Shut legs: over the head, then. The stick does the rest, see onBall().
+      it.action = FLICK_ACTION;
+      mem.think = T.AIR_READY;
+      return true;
+    }
+    if (me.skills.length === 0) return false;
+    if (bound !== null && bound.rules === 'panna' && !f.jockey && d < T.MEG_FIRE && PR.aheadCos > 0.2 && me.skills.indexOf('nutmeg') >= 0 && rand() < K.pannaMeg) {
+      // Costs nothing when the legs turn out not to be there.
+      mem.skillAct.id = 'nutmeg';
+      it.action = mem.skillAct;
+      mem.think = 0.1;
+      return true;
+    }
     if (d > AI.RAINBOW_MAX + 0.5) return false;
     if (rand() > K.skillUse) return false;
 
@@ -2324,6 +2408,7 @@ export function createAi(opts: AiOptions): AiBrain {
 
     // Worth taking the nearest defender on?
     let wDanger = K.wDanger;
+    if (bound !== null && bound.rules === 'panna') wDanger *= AI.PANNA_DANGER;
     let radius: number = AI.DANGER_RADIUS;
     const nf = PR.foe;
     let probing = false;
@@ -2441,6 +2526,15 @@ export function createAi(opts: AiOptions): AiBrain {
     }
 
     scanPressure(me);
+    if (me.juggling) {
+      // Push at whoever is in front: the ball goes over them. Nobody there: back to the ground with it.
+      const f = PR.foe;
+      const on = f !== null && PR.dist < T.AIR_RANGE + 0.8 && PR.aheadCos > 0;
+      it.moveX = on && f !== null ? (f.x - me.x) / (PR.dist || 1) : mem.dirX;
+      it.moveZ = on && f !== null ? (f.z - me.z) / (PR.dist || 1) : mem.dirZ;
+      it.sprint = !on;
+      return;
+    }
     const pressed = PR.dist < AI.PRESSED_DIST;
     const pressEdge = pressed && !mem.wasPressed;
     mem.wasPressed = pressed;
@@ -2467,8 +2561,19 @@ export function createAi(opts: AiOptions): AiBrain {
     const it = mem.intent;
     it.action = null;
     it.sprint = false;
+    it.jockey = false;
 
     if (me.stun > 0) {
+      if (mem.learntTime < AI.MEMORY - 1) {
+        // What was that? They will not fall for the same one twice in a row.
+        for (let i = 0; i < foes.length; i++) {
+          const skill = foes[i].activeSkill;
+          if ((skill !== 'nutmeg' && skill !== 'airbeat') || hyp(foes[i].x - me.x, foes[i].z - me.z) > 2) continue;
+          mem.learnt = skill === 'nutmeg' ? 1 : -1;
+          mem.learntTime = AI.MEMORY;
+          mem.shutTime = 0;
+        }
+      }
       it.moveX = 0;
       it.moveZ = 0;
       mem.held = 0;
@@ -2481,7 +2586,7 @@ export function createAi(opts: AiOptions): AiBrain {
     }
     mem.held = 0;
 
-    if (me.activeSkill === 'rainbow') {
+    if (me.activeSkill === 'rainbow' || me.activeSkill === 'airbeat' || me.activeSkill === 'nutmeg') {
       // Run through under the flick.
       moveTo(mem, ball.x + ball.vx * 0.3, ball.z + ball.vz * 0.3, true, 0.1);
       return it;
@@ -2535,7 +2640,7 @@ export function createAi(opts: AiOptions): AiBrain {
 
   return {
     reset(world: MatchWorld): void {
-      if (world !== bound || world.players !== players) bind(world);
+      if (world !== bound || world.players !== players || onPitch(world) !== S.onPitch) bind(world);
       else clearMemory();
     },
 
@@ -2549,6 +2654,9 @@ export function createAi(opts: AiOptions): AiBrain {
         if (m.lag > 0) m.lag -= dt;
         if (m.alert > 0) m.alert -= dt;
         if (m.tackleCd > 0) m.tackleCd -= dt;
+        m.shutTime -= dt;
+        m.learntTime -= dt;
+        if (m.learntTime <= 0) m.learnt = 0;
         m.think -= dt;
         m.spotTimer -= dt;
         m.noiseTimer -= dt;

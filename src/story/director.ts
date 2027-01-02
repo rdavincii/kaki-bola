@@ -5,7 +5,7 @@
 import type { GameContext, GameState, MinigameParams, SkillId } from '../core/contracts';
 import { RECRUITS } from '../data/cast';
 import { fill, render, baseVars, type Vars } from './cast';
-import { smallTalk } from './smalltalk';
+import { nextTip, recall, smallTalk } from './smalltalk';
 import { FLAG, clearFlag, flagOn, flagStr, hasRecruit, readStep, setFlag, type Step } from './state';
 import type { Script } from './text/types';
 import { LABELS } from './text/ui';
@@ -39,8 +39,13 @@ export interface Director {
    * (a refusal, or a retry after losing) the short one does. `key` names the offer.
    */
   offer(key: string, full: Script, again: Script, choices: string[], vars?: Vars): Promise<number>;
-  /** Play `id`'s flavour line and remember that it has been heard. */
-  chat(id: string): Promise<void>;
+  /**
+   * Play `id`'s flavour line and remember that it has been heard. Someone with nothing new
+   * to say may repeat a tip instead, unless they have given one a moment ago (`told`).
+   */
+  chat(id: string, told?: boolean): Promise<void>;
+  /** Play the next tip `id` has not given yet. False when there is none. */
+  tip(id: string): Promise<boolean>;
   card(card: StoryCard): Promise<void>;
 
   /**
@@ -134,11 +139,20 @@ export function createDirector(ctx: GameContext, onMutate: () => void = () => un
       return pick;
     },
 
-    async chat(id) {
+    async chat(id, told = false) {
       const talk = smallTalk(state, id);
       if (!talk) return;
-      await d.say(talk.script);
-      if (flagStr(state, talk.flag) !== talk.key) d.setFlag(talk.flag, talk.key);
+      const heard = flagStr(state, talk.flag) === talk.key;
+      await d.say(heard && !told ? recall(state, id, talk.script) : talk.script);
+      if (!heard) d.setFlag(talk.flag, talk.key);
+    },
+
+    async tip(id) {
+      const tip = nextTip(state, id);
+      if (!tip) return false;
+      await d.say(tip.script);
+      d.setFlag(tip.flag, tip.key);
+      return true;
     },
 
     async card(card) {

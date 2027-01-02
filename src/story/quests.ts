@@ -23,7 +23,6 @@ export const LADDER: Rung[] = [
 ];
 
 export const FINAL_FIXTURE = 'match_final';
-export const PICKUP_FIXTURE = 'pickup';
 
 /** Order the "find a team" objective suggests the recruits in: nearest to Uncle Raju first. */
 export const RECRUIT_ORDER = ['adi', 'meiling', 'tembok', 'kavi'];

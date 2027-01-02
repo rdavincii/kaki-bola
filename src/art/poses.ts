@@ -309,7 +309,9 @@ export function poseState(state: AnimState, o: Float32Array, t: number, m: Motio
     case 'run':
     case 'sprint':
     case 'stance':
-      // The stance itself is a layer over this: layStance in clips.ts.
+    case 'jockey':
+    case 'keepup':
+      // These three are layers over this: layStance, layJockey and layKeepUp in clips.ts.
       motionPose(o, t, m);
       break;
     case 'talk':
@@ -415,20 +417,117 @@ function fall(o: Float32Array, u: number): void {
   o[FORE_R] = -0.16 - 0.3 * lying;
 }
 
+/** Where the ball is, or was when the boot met it: metres in body space. */
+export interface BallSpot {
+  ballX: number;
+  ballY: number;
+  ballZ: number;
+}
+
+/** Centre of the ball the overhead kick is written for. Another ball moves the whole body. */
+export const OVERHEAD_BALL: Readonly<BallSpot> = { ballX: 0, ballY: 1.4, ballZ: 0.34 };
+/** ...by no more than this. */
+const OVERHEAD_SHIFT = 0.36;
+/** The hips at the contact: this much lower than standing, and this far forward, under the ball. */
+const OVERHEAD_LOW = -0.15;
+const OVERHEAD_UNDER = 0.1;
+
+const shiftTo = (ball: number, drawn: number): number => clampTo(ball - drawn, OVERHEAD_SHIFT);
+
+/** Hips channel of a body lying on its back. */
+const LYING = -0.675;
+
+/** What the hips channel has to be for this boot to stand on the ground, from the pitch angles of the leg. */
+function footing(o: Float32Array, thigh: number, shin: number): number {
+  const a = o[HIPS] + o[thigh], b = a + o[shin];
+  return THIGH_LEN * (Math.cos(a) - 1) + SHIN_LEN * (Math.cos(b) - 1);
+}
+
+/** How far the ankles are in front of the hips, halfway between the two. */
+function ahead(o: Float32Array): number {
+  const a = o[HIPS] + o[THIGH_L], b = a + o[SHIN_L];
+  const c = o[HIPS] + o[THIGH_R], d = c + o[SHIN_R];
+  return -0.5 * (THIGH_LEN * (Math.sin(a) + Math.sin(c)) + SHIN_LEN * (Math.sin(b) + Math.sin(d)));
+}
+
+/**
+ * Overhead kick: falls back out of a small leap, the left knee goes up first and the right leg
+ * whips past it to meet the ball over the head at time c. Then down on the back with the arms
+ * spread, a rock with the legs in the air, the feet under the body and up.
+ */
+function overhead(o: Float32Array, t: number, c: number, d: number, ball: Readonly<BallSpot>): void {
+  stand(o);
+  const k = t - c;
+  // The flight has its own pace; getting up takes whatever time is left.
+  const s = (k - 0.4) / Math.max(0.2, d - c - 0.4);
+  const lay = ramp(t, 0, c * 0.95);
+  const over = ramp(k, 0, 0.16);
+  const drop = smooth((k - 0.02) / 0.26) ** 1.3;
+  // Feet drawn in, then the body comes up over them.
+  const fold = ramp(s, 0, 0.3);
+  const up = ramp(s, 0.18, 0.78);
+  const lying = lay * (1 - up);
+  const scissor = pulse(t, 0, c * 0.5, c + 0.06);
+  const whip = ramp(t, c * 0.3, c * 0.95) * (1 - ramp(k, 0.14, 0.4));
+  const rock = pulse(k, 0.14, 0.32, 0.56);
+  const crouch = fold * (1 - ramp(s, 0.5, 1));
+
+  o[HIPS] = (-1.2 * lay - 0.24 * over) * (1 - up) + 0.5 * pulse(s, 0.25, 0.55, 1);
+  o[SPINE] = 0.2 * lying + 0.14 * over * (1 - up) + 0.4 * pulse(s, 0.1, 0.5, 1);
+  o[HEAD] = 0.12 * lay * (1 - over) + 0.3 * over * (1 - up) - 0.3 * pulse(s, 0.3, 0.6, 1);
+
+  // The kicking leg: up past the other one, straightening as it goes through.
+  o[THIGH_R] = -1.6 * whip - 0.5 * pulse(k, 0, 0.1, 0.3) - 1.0 * rock - 0.3 * lying * (1 - whip) * (1 - fold) - 1.15 * crouch;
+  o[SHIN_R] = 0.35 * whip * (1 - ramp(k, -0.01, 0.07)) + 0.3 * lying * (1 - fold) + 0.5 * rock + 2.0 * crouch;
+  o[FOOT_R] = 0.74 * whip;
+  o[THIGH_L] = -1.5 * scissor - 0.3 * lying * (1 - fold) - 0.75 * rock - 1.0 * crouch;
+  o[SHIN_L] = 1.5 * scissor + 0.5 * lying * (1 - fold) + 0.5 * rock + 1.85 * crouch;
+  o[THIGH_L + Z] = 0.16 * lying;
+  o[THIGH_R + Z] = 0.05 * lying - 0.14 * whip;
+
+  // On the back, or as high as the legs push: whichever is higher.
+  const low = Math.max(LYING, footing(o, THIGH_L, SHIN_L), footing(o, THIGH_R, SHIN_R));
+  o[PY] = k < 0.4 ? OVERHEAD_LOW * lay * (1 - drop) + 0.1 * pulse(t, 0, c * 0.45, c) + LYING * drop + 0.05 * pulse(k, 0.25, 0.33, 0.4) : low;
+  // Soles flat as soon as there is weight on them.
+  const flat = ramp(s, 0.05, 0.3);
+  o[FOOT_L] = -(o[HIPS] + o[THIGH_L] + o[SHIN_L]) * flat;
+  o[FOOT_R] = o[FOOT_R] * (1 - flat) - (o[HIPS] + o[THIGH_R] + o[SHIN_R]) * flat;
+
+  const spread = ramp(t, 0, c) * (1 - up);
+  o[ARM_L + Z] = 0.1 + 1.25 * spread;
+  o[ARM_R + Z] = 0.1 + 1.15 * spread;
+  const push = pulse(s, 0.1, 0.45, 0.9);
+  o[ARM_L] = -0.5 * spread * (1 - over) + 0.1 * over * (1 - up) + 0.5 * push;
+  o[ARM_R] = -0.3 * spread * (1 - over) + 0.1 * over * (1 - up) - 0.6 * push;
+  o[FORE_L] = -0.16 - 0.35 * spread;
+  o[FORE_R] = -0.16 - 0.35 * spread - 0.4 * push;
+
+  // Under the ball, wherever that really is. It lands a little further back, so that the feet
+  // come down where they will stand.
+  const go = ramp(t, 0, c) * (1 - ramp(k, 0.04, 0.34));
+  o[POSE_PX] += (0.04 + shiftTo(ball.ballX, OVERHEAD_BALL.ballX)) * go;
+  o[PY] += shiftTo(ball.ballY, OVERHEAD_BALL.ballY) * go;
+  o[PZ] += shiftTo(ball.ballZ, OVERHEAD_BALL.ballZ) * go + OVERHEAD_UNDER * ramp(t, 0, c) * (1 - ramp(k, 0.05, 0.35));
+  o[PZ] -= ahead(o) * ramp(k, 0.2, 0.42);
+}
+
 /** One-shots that take the whole body, legs included. The others are layers: see clips.ts. */
-export type WholeBody = 'tackle' | 'celebrate' | 'fall';
+export type WholeBody = 'tackle' | 'celebrate' | 'fall' | 'overhead';
 
 export function isWholeBody(anim: OneShot): anim is WholeBody {
-  return anim === 'tackle' || anim === 'celebrate' || anim === 'fall';
+  return anim === 'tackle' || anim === 'celebrate' || anim === 'fall' || anim === 'overhead';
 }
 
 /**
  * Write the pose of a whole-body one-shot.
- * @param u progress 0..1
  * @param t seconds since it started
+ * @param d seconds it lasts
+ * @param c seconds until the boot meets the ball, and where the ball is then: for the overhead kick
  */
-export function poseOneShot(anim: WholeBody, o: Float32Array, u: number, t: number): void {
+export function poseOneShot(anim: WholeBody, o: Float32Array, t: number, d: number, c: number, ball: Readonly<BallSpot>): void {
+  const u = t / d;
   if (anim === 'tackle') tackle(o, u);
   else if (anim === 'celebrate') celebrate(o, u, t);
+  else if (anim === 'overhead') overhead(o, t, c, d, ball);
   else fall(o, u);
 }

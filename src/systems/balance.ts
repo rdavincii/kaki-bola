@@ -10,7 +10,8 @@
  * It simulates a main-story-only career and a completionist career and fails loudly when
  * a pacing target or an invariant no longer holds.
  */
-import type { Attributes, FixtureKind, MinigameKind, Position } from '../core/contracts';
+import type { Attributes, FixtureKind, MatchRules, MinigameKind, Position } from '../core/contracts';
+import { RULES } from '../data/rules';
 
 /* ------------------------------------------------------------------ */
 /* Levels and XP                                                       */
@@ -25,14 +26,17 @@ export const MAX_LEVEL = 10;
  * Intent:
  * - Level 2 costs 60 XP so the first level-up lands in the first few minutes (one story
  *   reward plus the first duel or minigame).
- * - The steps grow by 50 to 80 each time, so every level takes a bit longer than the last
+ * - The steps grow by 50 to 100 each time, so every level takes a bit longer than the last
  *   while the bigger story matches (140, 200, 280, 420 XP) still feel like a jump.
- * - Total to level 7 is 1300 and to level 8 is 1780: a main-story-only career earns about
- *   1600 XP and so finishes in the middle of level 7. It reaches level 6 (the last skill
- *   requirement) before the final.
- * - Total to level 10 is 3020: only a player who also does the side content gets there.
+ * - Total to level 7 is 1360 and to level 8 is 1875: a main-story-only career earns about
+ *   1800 XP and so finishes inside level 7. It reaches level 6 (the last skill requirement)
+ *   before the final.
+ * - Total to level 10 is 3195: only a player who also does the side content gets there.
+ * - The steps from level 3 up are 4 to 8% longer than they were before matches paid for
+ *   style. An ordinary player earns 6 to 8% more XP from style, so the chapter takes the
+ *   same time as before, give or take a few percent, with or without tricks.
  */
-export const XP_TO_NEXT: readonly number[] = [60, 110, 170, 240, 320, 400, 480, 580, 660];
+export const XP_TO_NEXT: readonly number[] = [60, 110, 180, 250, 335, 425, 515, 610, 710];
 
 /* ------------------------------------------------------------------ */
 /* Attributes                                                          */
@@ -113,6 +117,25 @@ export const MATCH = {
 
   /** Bonus for winning without conceding, as a share of the base XP. */
   cleanWinBonus: 0.15,
+
+  /**
+   * Bonus for playing for the crowd: the style points of the user's side (src/data/style.ts),
+   * as a share of the match's base XP.
+   *
+   *   share = styleBonus * (1 - (1 - points / styleFull) ^ styleCurve)
+   *
+   * Intent: felt, but never better than winning. Every trick adds a little, the first ones
+   * the most, and the curve runs flat into its cap, so nobody has to chase the last points.
+   *
+   *   points    150   300   500   800   1500   2500 and up
+   *   share      3%    6%    9%   13%    21%    25%
+   *
+   * A few tricks are worth about one goal, a good show about four. A defeat pays it on the
+   * defeat's own base, so the showiest defeat still pays far less than the plainest win.
+   */
+  styleBonus: 0.25,
+  styleFull: 2500,
+  styleCurve: 2,
 
   /**
    * Multiplier on a story match or duel that has already been won once (win or lose).
@@ -235,6 +258,8 @@ export const RECRUIT_GROWTH = {
 
 export const LABELS = {
   win: { story: 'Match won', duel: 'Duel won', pickup: 'Pickup game won' } as Record<FixtureKind, string>,
+  /** A pickup game with rules of its own is called by its name. */
+  pickupRulesWin: (rules: MatchRules): string => `${RULES[rules].name} won`,
   loss: 'Fought to the end',
   heavyLoss: 'Heavy defeat',
   replayWin: 'Replay win',
@@ -244,6 +269,7 @@ export const LABELS = {
   goals: (n: number): string => (n === 1 ? 'Your goal' : `Your goals x${n}`),
   assists: (n: number): string => (n === 1 ? 'Your assist' : `Your assists x${n}`),
   cleanWin: 'Clean sheet',
+  style: (points: number): string => `Street style, ${points} pts`,
   practice: {
     juggle: (score: number): string => `Juggling x${score}`,
     targets: (score: number): string => `Target practice, ${score} pts`,

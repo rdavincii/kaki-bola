@@ -8,8 +8,8 @@
  */
 import type { OneShot } from '../core/contracts';
 import type { Stride } from './gait';
-import { POSE_PX, POSE_PY, POSE_SPIN, type WholeBody } from './poses';
-import { SHIN_LEN, THIGH_LEN } from './skeleton';
+import { POSE_PX, POSE_PY, POSE_PZ, POSE_SPIN, type BallSpot, type WholeBody } from './poses';
+import { SHIN_LEN, THIGH_LEN, Y_ANKLE } from './skeleton';
 
 export type LayerClip = Exclude<OneShot, WholeBody>;
 
@@ -30,20 +30,24 @@ export interface FootPlan {
   y: number;
   z: number;
   pitch: number;
+  /** Knee turned out, radians, so that the shin goes round the ball and not through it. */
+  splay: number;
 }
-export interface ClipFrame {
+export interface ClipFrame extends BallSpot {
+  /** ballX, ballY, ballZ: the ball as the character sees it, already mirrored with the clip. */
   act: FootPlan;
   other: FootPlan;
-  /** The ball as the character sees it, already mirrored with the clip. */
-  ballX: number;
-  ballZ: number;
+  /** Radius of the ball in body metres. */
+  ballR: number;
 }
 
 export const makeClipFrame = (): ClipFrame => ({
-  act: { w: 0, x: 0, y: 0, z: 0, pitch: 0 },
-  other: { w: 0, x: 0, y: 0, z: 0, pitch: 0 },
+  act: { w: 0, x: 0, y: 0, z: 0, pitch: 0, splay: 0 },
+  other: { w: 0, x: 0, y: 0, z: 0, pitch: 0, splay: 0 },
   ballX: 0,
+  ballY: 0.18,
   ballZ: 0.46,
+  ballR: 0.18,
 });
 
 const smooth = (x: number): number => {
@@ -70,6 +74,7 @@ function foot(f: FootPlan, w: number, x: number, y: number, z: number, pitch: nu
   f.y = y;
   f.z = z;
   f.pitch = pitch;
+  f.splay = 0;
 }
 
 /** Move a foot plan on toward another place. */
@@ -78,6 +83,16 @@ function toward(f: FootPlan, k: number, x: number, y: number, z: number, pitch: 
   f.y += (y - f.y) * k;
   f.z += (z - f.z) * k;
   f.pitch += (pitch - f.pitch) * k;
+}
+
+/** The laces: this far above and ahead of the ankle. A ball lies on them, or is struck with them. */
+const LACES_UP = 0.014;
+const LACES_AHEAD = 0.09;
+
+/** Put the ankle where the laces of a boot pitched by `pitch` touch a ball with its centre at x, y, z. */
+function lacesOn(f: FootPlan, k: number, r: number, x: number, y: number, z: number, pitch: number): void {
+  const h = LACES_UP + r, s = Math.sin(pitch), c = Math.cos(pitch);
+  toward(f, k, x, Math.max(Y_ANKLE, y - h * c + LACES_AHEAD * s), z - h * s - LACES_AHEAD * c, pitch);
 }
 
 /** Ankle height with the sole resting on top of the ball. */
@@ -274,9 +289,121 @@ function stumble(o: Float32Array, t: number): void {
   arm(o, ARM_R, 0.35, 0, 1.0, -0.5, Math.max(sway, save));
 }
 
+/** The toe goes under the ball and lifts it; the body sits back and the eyes come up with it. */
+function flickup(o: Float32Array, f: ClipFrame, t: number, d: number): void {
+  const u = t / d;
+  const z = Math.min(0.56, Math.max(0.3, f.ballZ));
+  foot(f.act, ramp(t, 0, 0.03) * (1 - ramp(u, 0.68, 0.96)), f.ballX, 0.1, z - 0.27, 0.14);
+  toward(f.act, ramp(u, 0.02, 0.2), f.ballX, 0.1, z - 0.17, 0.02);
+  // Up with the ball on the toes, never through it.
+  toward(f.act, ramp(u, 0.2, 0.62), f.ballX * 0.7, 0.36, 0.34, -0.42);
+  f.act.y = Math.max(0.09, Math.min(f.act.y, f.ballY - f.ballR + 0.03));
+  f.act.splay = 0.55 * pulse(u, 0.1, 0.5, 0.95);
+  const dip = pulse(u, 0, 0.2, 0.55);
+  const lift = pulse(u, 0.2, 0.6, 1);
+  o[PY] -= 0.05 * dip;
+  o[SPINE] += 0.16 * dip - 0.12 * lift;
+  o[HEAD] += 0.22 * dip + 0.1 * lift;
+  arm(o, ARM_L, -0.45 * dip + 0.1 * lift, 0, 0.55 + 0.35 * lift, -0.6, Math.max(dip, lift) * 0.9);
+  arm(o, ARM_R, 0.45 * dip - 0.1 * lift, 0, 0.55 + 0.35 * lift, -0.6, Math.max(dip, lift) * 0.9);
+}
+
+/** The boot scoops the ball up over the one in front; the eyes go up with it, then off after it. */
+function airbeat(o: Float32Array, f: ClipFrame, t: number, c: number, d: number): void {
+  const k = t - c;
+  const y = Math.min(0.95, f.ballY), z = Math.min(0.5, f.ballZ);
+  foot(f.act, ramp(t, 0, Math.min(0.02, c)) * (1 - ramp(k, 0.15, 0.27)), -0.05, 0.16, 0.08, 0.1);
+  lacesOn(f.act, ramp(k, -c, 0), f.ballR, f.ballX, y, z, -0.1);
+  toward(f.act, ramp(k, 0, 0.12), f.ballX * 0.6, Math.min(0.78, y + 0.08), z + 0.06, -0.55);
+  f.act.splay = 0.75 * ramp(k, -c, 0) * (1 - ramp(k, 0.08, 0.2));
+  const scoop = pulse(t, 0, 0.13, 0.3);
+  const off = pulse(t, 0.17, 0.32, d);
+  o[PY] += 0.03 * scoop - 0.06 * off;
+  o[HIPS] -= 0.12 * scoop;
+  o[SPINE] += -0.2 * scoop + 0.26 * off;
+  o[HEAD] += -0.5 * scoop - 0.3 * off;
+  arm(o, ARM_L, -0.7 * scoop + 0.5 * off, 0, 0.7 + 0.6 * scoop, -0.6, Math.max(scoop, off * 0.7) * 0.95);
+  arm(o, ARM_R, 0.35 * scoop - 0.6 * off, 0, 0.6 + 0.5 * scoop, -0.6, Math.max(scoop, off * 0.7) * 0.95);
+}
+
+/**
+ * Stood still and beaten in the air: the chin goes up with the ball, the weight back on the heels,
+ * the arms half up for nothing. Then the head turns after it, the shoulders after the head.
+ */
+function lobbed(o: Float32Array, t: number, d: number): void {
+  const e = ramp(t, 0, 0.1) * (1 - ramp(t, d - 0.14, d));
+  const up = ramp(t, 0, 0.17) * (1 - ramp(t, 0.34, 0.56));
+  const look = ramp(t, 0.24, 0.44) * e;
+  const turn = ramp(t, 0.33, 0.56) * e;
+  o[PY] -= 0.05 * e;
+  o[HIPS] -= 0.06 * up;
+  o[SPINE] -= 0.26 * up;
+  o[HEAD] += -0.72 * up - 0.22 * look;
+  o[HEAD + Y] += 0.85 * look;
+  o[HEAD + Z] -= 0.12 * up;
+  o[HIPS + Y] += 0.22 * turn;
+  o[SPINE + Y] += 0.62 * turn;
+  arm(o, ARM_L, -0.55 * up + 0.35 * turn, 0, 0.85 + 0.2 * up, -0.9, e * 0.9);
+  arm(o, ARM_R, -0.75 * up - 0.3 * turn, 0, 0.7 + 0.2 * up, -1.1, e * 0.9);
+}
+
+/** All of a big shot but the ball: back it goes, through it comes, and stops on top. Then away to the left. */
+function fakeshot(o: Float32Array, f: ClipFrame, t: number, d: number): void {
+  const u = t / d;
+  const bx = f.ballX, bz = Math.min(0.48, f.ballZ);
+  const wind = pulse(u, 0, 0.3, 0.52);
+  const stop = pulse(u, 0.3, 0.52, 0.72);
+  const away = pulse(u, 0.5, 0.74, 1);
+  foot(f.act, ramp(u, 0, 0.12) * (1 - ramp(u, 0.66, 0.92)), -0.14, 0.46, -0.42, 1.15);
+  toward(f.act, ramp(u, 0.3, 0.5), bx - 0.02, ON_BALL + 0.06, bz - 0.1, 0.25);
+  toward(f.act, ramp(u, 0.52, 0.72), bx - 0.24, 0.26, bz - 0.2, 0.2);
+  o[PY] -= 0.05 * wind + 0.08 * away;
+  o[HIPS + Y] += -0.34 * wind + 0.12 * stop;
+  o[HIPS + Z] -= 0.08 * away;
+  o[SPINE] += -0.16 * wind + 0.16 * stop + 0.1 * away;
+  o[SPINE + Y] += 0.42 * wind - 0.1 * stop + 0.22 * away;
+  o[SPINE + Z] += 0.1 * stop - 0.32 * away;
+  o[HEAD] += 0.16 * (wind + stop);
+  o[HEAD + Y] += 0.35 * away;
+  const big = Math.max(wind, stop * 0.9);
+  arm(o, ARM_L, -1.05 * wind - 0.2 * stop, 0, 0.5 + 0.55 * big, -0.45, big);
+  arm(o, ARM_R, 0.85 * wind + 0.2 * stop, 0, 0.45 + 0.4 * big, -0.5, big);
+  arm(o, ARM_R, -0.5, 0, 0.95, -0.7, away * 0.8);
+  arm(o, ARM_L, 0.35, 0, 0.7, -0.8, away * 0.7);
+}
+
+/** Struck out of the air. The higher the ball, the further the body lies over to the other side. */
+function volley(o: Float32Array, f: ClipFrame, t: number, c: number): void {
+  const k = t - c;
+  const y = Math.min(1.1, Math.max(0.3, f.ballY));
+  const h = ramp(y, 0.4, 1);
+  const wind = pulse(k, -c, -c * 0.4, 0.01) * smooth(c / 0.14);
+  const swing = ramp(k, -0.05, 0.05) * (1 - ramp(k, 0.2, 0.42));
+  const all = ramp(t, 0, Math.min(0.05, c)) * (1 - ramp(k, 0.2, 0.42));
+  foot(f.act, ramp(t, 0, Math.min(0.02, c)) * (1 - ramp(k, 0.2, 0.36)), -0.2 - 0.1 * h, 0.4 + 0.2 * h, -0.34, 1.1);
+  lacesOn(f.act, ramp(k, Math.max(-0.08, -c), 0), f.ballR, f.ballX - 0.03, y, Math.min(0.62, f.ballZ), 0.8 - 0.25 * h);
+  toward(f.act, ramp(k, 0, 0.075), 0.14, Math.min(0.98, y + 0.06), 0.66, 0.45);
+  toward(f.act, ramp(k, 0.12, 0.28), 0.1, 0.42, 0.46, 0.3);
+  f.act.splay = (0.35 + 0.35 * h) * ramp(k, -c, 0) * (1 - ramp(k, 0.02, 0.12));
+  // The hips go back to make room for the leg, more so for a ball that is close.
+  const room = Math.min(0.24, Math.max(0.06, 0.62 - f.ballZ)) * (1 - ramp(k, 0.06, 0.34));
+  o[PY] += -0.02 * all + 0.03 * h * swing;
+  o[POSE_PZ] -= room * ramp(t, 0, c);
+  o[HIPS] -= (0.1 + 0.16 * h) * swing;
+  o[HIPS + Y] += -0.3 * wind + 0.34 * swing;
+  o[HIPS + Z] -= 0.26 * h * swing;
+  o[SPINE] += -0.1 * wind - 0.06 * swing;
+  o[SPINE + Y] += 0.34 * wind - 0.4 * swing;
+  o[SPINE + Z] -= 0.24 * h * swing;
+  o[HEAD] += 0.3 * all;
+  o[HEAD + Z] += 0.28 * h * swing;
+  arm(o, ARM_L, -0.95 * wind + 0.35 * swing, 0, 0.5 + 0.5 * wind + 0.6 * swing, -0.45, all);
+  arm(o, ARM_R, 0.75 * wind - 0.5 * swing, 0, 0.45 + 0.65 * swing, -0.5, all);
+}
+
 /* ------------------------------------------------------------------ */
 
-/** Seconds each one-shot lasts. A kick or a pass lasts this long after the contact. */
+/** Seconds each one-shot lasts. Those in AFTER_CONTACT last this long after the contact. */
 export const CLIP_DURATION: Record<OneShot, number> = {
   kick: 0.36,
   pass: 0.28,
@@ -290,13 +417,32 @@ export const CLIP_DURATION: Record<OneShot, number> = {
   nutmeg: 0.6,
   nutmegged: 1,
   stumble: 0.6,
+  flickup: 0.3,
+  airbeat: 0.45,
+  lobbed: 0.7,
+  fakeshot: 0.34,
+  volley: 0.42,
+  overhead: 1,
   celebrate: 1.7,
   wave: 1.5,
   fall: 1.4,
 };
 
+/** Kicks: their length in CLIP_DURATION starts when the boot meets the ball. */
+export const fromContact = (anim: OneShot): boolean => anim === 'kick' || anim === 'pass' || anim === 'volley' || anim === 'overhead';
+
+/** Clips that meet a ball in the air: they look for it where it was when they began. */
+export const meetsInAir = (anim: OneShot): boolean => anim === 'volley' || anim === 'overhead' || anim === 'airbeat';
+
 /** Wind-up before the boot meets the ball, unless the caller knows better. */
-export const CLIP_CONTACT: Partial<Record<OneShot, number>> = { kick: 0.17, pass: 0.14, nutmeg: 0.05 };
+export const CLIP_CONTACT: Partial<Record<OneShot, number>> = {
+  kick: 0.17,
+  pass: 0.14,
+  nutmeg: 0.05,
+  airbeat: 0.04,
+  volley: 0.04,
+  overhead: 0.1,
+};
 
 /** A clip begins: send the feet where it needs them. `act` is the working foot, `m` -1 when mirrored. */
 export function startClip(anim: LayerClip, stride: Stride, act: number, m: number, yaw: number): void {
@@ -308,6 +454,10 @@ export function startClip(anim: LayerClip, stride: Stride, act: number, m: numbe
       break;
     case 'stumble':
       stride.stepTo(act, -0.36 * m, 0.02, yaw, 0.13);
+      break;
+    case 'lobbed':
+      // Back onto the heels: one foot gives way, the other one stays where it is.
+      stride.stepTo(act, -0.16 * m, -0.15, yaw, 0.2);
       break;
     case 'nutmegged':
       stride.stepTo(0, 0.32, 0.02, yaw, 0.09);
@@ -357,6 +507,21 @@ export function layClip(anim: LayerClip, o: Float32Array, f: ClipFrame, t: numbe
     case 'stumble':
       stumble(o, t);
       break;
+    case 'flickup':
+      flickup(o, f, t, d);
+      break;
+    case 'airbeat':
+      airbeat(o, f, t, c, d);
+      break;
+    case 'lobbed':
+      lobbed(o, t, d);
+      break;
+    case 'fakeshot':
+      fakeshot(o, f, t, d);
+      break;
+    case 'volley':
+      volley(o, f, t, c);
+      break;
   }
 }
 
@@ -388,6 +553,106 @@ export function layStance(o: Float32Array, w: number, hipX: number, creep: numbe
   to(HEAD + Z, 0);
   arm(o, ARM_L, -0.35, 0, 1.12 + 0.05 * sway, -0.5, w);
   arm(o, ARM_R, 0.5, 0, 0.95 - 0.05 * sway, -0.7, w);
+}
+
+/** How far the knees bend in the jockey, and how far that lets the hips down. */
+const JOCKEY_BEND = 0.66;
+const JOCKEY_LOW = (THIGH_LEN + SHIN_LEN) * (1 - Math.cos(JOCKEY_BEND));
+
+/**
+ * One-on-one defending, laid over the run by weight w for as long as it is held: sitting low over
+ * knees that are shut, chest forward, arms out, eyes on the ball. The stride keeps the feet together.
+ * @param side how fast the body goes to its left, -1..1, and how much it moves at all, 0..1
+ * @param eyeYaw,eyeDown where the ball is from the eyes, radians
+ */
+export function layJockey(o: Float32Array, w: number, side: number, go: number, cycle: number, t: number, eyeYaw: number, eyeDown: number): void {
+  const to = (i: number, v: number): void => {
+    o[i] += (v - o[i]) * w;
+  };
+  const sway = Math.sin(t * 4.2);
+  const step = Math.cos(cycle * TAU * 2) * go;
+  to(PY, -JOCKEY_LOW + 0.01 * sway * (1 - go) + 0.014 * step);
+  to(POSE_PX, 0.03 * side);
+  to(POSE_PZ, -0.07);
+  to(HIPS, 0.26);
+  to(HIPS + Y, 0);
+  to(HIPS + Z, -0.05 * side);
+  to(SPINE, 0.28 + 0.015 * sway);
+  to(SPINE + Y, 0.12 * eyeYaw);
+  to(SPINE + Z, 0.03 * side);
+  const down = eyeDown * 0.7 - 0.54;
+  to(HEAD, down < -0.5 ? -0.5 : down > 0.35 ? 0.35 : down);
+  to(HEAD + Y, eyeYaw < -0.75 ? -0.75 : eyeYaw > 0.75 ? 0.75 : eyeYaw);
+  to(HEAD + Z, 0);
+  arm(o, ARM_L, -0.5 + 0.06 * sway, 0, 0.92 + 0.16 * side, -0.62, w);
+  arm(o, ARM_R, -0.5 - 0.06 * sway, 0, 0.92 - 0.16 * side, -0.62, w);
+}
+
+/** What the rig knows about the ball that is kept up. */
+export interface KeepUp {
+  /** From the last touch to the next, 0..1. */
+  p: number;
+  /** Height the ball will have at the next touch, and had at the last, body metres. */
+  next: number;
+  last: number;
+  /** This touch is for the thigh. */
+  nextThigh: boolean;
+  lastThigh: boolean;
+  /** There has been a touch: the other foot is on its way down from it. */
+  touched: boolean;
+}
+
+/** The foot comes up between these two points of the way to the touch, and goes down between these after it. */
+const TOUCH_UP = 0.72;
+const TOUCH_THERE = 0.95;
+const TOUCH_LEAVE = 0.07;
+const TOUCH_GONE = 0.24;
+
+/** A ball this high at the touch is taken on the thigh. */
+export const THIGH_HIGH = 0.74;
+/** Ankle to the top of the thigh above a knee that is pulled up. */
+const THIGH_TOP = SHIN_LEN + 0.075;
+
+function touchFoot(p: FootPlan, f: ClipFrame, w: number, thigh: boolean, height: number, below: number, hipX: number): void {
+  if (thigh) {
+    foot(p, w, f.ballX * 0.5 + hipX * 0.6, Math.max(0.2, height - f.ballR - THIGH_TOP) - below, 0.3, 0.55);
+    return;
+  }
+  foot(p, w, 0, 0, 0, 0);
+  const pitch = -0.1 - 0.9 * below;
+  lacesOn(p, 1, f.ballR, f.ballX + hipX * 0.25, height - below, Math.min(0.6, f.ballZ), pitch);
+  // Under the ball, never in it.
+  const top = f.ballY - f.ballR - LACES_UP + 0.02;
+  if (p.y > top) p.y = Math.max(Y_ANKLE, top);
+  p.splay = 0.8;
+}
+
+/**
+ * Keeping the ball up, laid over the walk by weight w. Written for a next touch with the right
+ * foot (`act`); `other` is the foot that had the last one.
+ */
+export function layKeepUp(o: Float32Array, f: ClipFrame, w: number, k: KeepUp, hipX: number): void {
+  const p = k.p;
+  const come = ramp(p, TOUCH_UP, TOUCH_THERE);
+  const gone = k.touched ? 1 - ramp(p, TOUCH_LEAVE, TOUCH_GONE) : 0;
+  touchFoot(f.act, f, come * w, k.nextThigh, k.next, 0.1 * (1 - ramp(p, 0.84, 1)), -hipX);
+  touchFoot(f.other, f, gone * w, k.lastThigh, k.last, -0.05 * ramp(p, 0, 0.07), hipX);
+  // +1 with the weight on the left leg, -1 on the right.
+  const lean = ramp(p, 0.55, 0.9) - (k.touched ? 1 - ramp(p, 0.1, 0.42) : 0);
+  const on = lean < 0 ? -lean : lean;
+  const high = ramp(f.ballY, 0.42, 1.15);
+  const to = (i: number, v: number): void => {
+    o[i] += (v - o[i]) * w;
+  };
+  o[PY] += (-0.035 - 0.015 * on + 0.03 * pulse(p, 0, 0.12, 0.4)) * w;
+  o[POSE_PX] += 0.035 * lean * w;
+  o[SPINE] += (0.1 - 0.16 * high - 0.05 * on) * w;
+  o[SPINE + Z] += -0.07 * lean * w;
+  // The chin follows the ball up and down.
+  to(HEAD, 0.64 - 0.36 * high);
+  to(HEAD + Y, f.ballX * 0.9);
+  arm(o, ARM_L, 0.18 - 0.3 * lean, 0, 0.92 + 0.16 * on, -0.5, w * 0.92);
+  arm(o, ARM_R, 0.18 + 0.3 * lean, 0, 0.92 + 0.16 * on, -0.5, w * 0.92);
 }
 
 /** Swap left and right in the upper body, in place. Done before and after a mirrored clip. */

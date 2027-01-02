@@ -1002,8 +1002,9 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
-  /* The banner hides at the end of its animation; without motion it simply shows, then goes. */
-  .kb .kb-banner.is-on {
+  /* The banner and the call-outs hide at the end of their animation; without motion they simply show, then go. */
+  .kb .kb-banner.is-on,
+  .kb .kb-call.is-on {
     animation: none;
   }
   /* A phone frozen on its side is still a clear picture of what to do. */

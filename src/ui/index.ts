@@ -7,6 +7,7 @@
  * Layers, bottom to top:
  *   controls   joystick, camera drag, action buttons     (src/ui/controls.ts)
  *   hud        objective, level, scoreboard, bars        (src/ui/hud.ts)
+ *              trick call-outs                           (src/ui/calls.ts)
  *   modals     title, creator, dialogue, menu, pre-match, pause, results, card
  *   feedback   toasts and the banner                     (src/ui/feedback.ts)
  *   fade       the scene-change fade
@@ -435,6 +436,10 @@ export function createUi(ctx: GameContext): UiApi {
 
     banner(title: string, sub?: string, seconds?: number): Promise<void> {
       return feedback.banner(title, sub, seconds);
+    },
+
+    styleCall(text: string, points: number, size: 0 | 1 | 2): void {
+      hud.styleCall(text, points, size);
     },
 
     fade(toBlack: boolean, seconds?: number): Promise<void> {

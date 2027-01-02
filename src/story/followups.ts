@@ -10,20 +10,20 @@
  */
 import type { MatchResult, MinigameResult, SkillId } from '../core/contracts';
 import { RECRUITS } from '../data/cast';
+import { PICKUP_FIXTURES } from '../data/fixtures';
 import { SKILLS, SKILL_IDS } from '../data/skills';
 import type { Director } from './director';
 import { duelFixture } from './interactions';
 import {
   FINAL_FIXTURE,
   LADDER,
-  PICKUP_FIXTURE,
   RESPECT_LOSSES,
   RESPECT_MARGIN,
   XP,
 } from './quests';
 import { FLAG, flagNum, flagOn, flagStr, hasRecruit } from './state';
 import { MAIN } from './text/main';
-import { MATCH_TEXT, PICKUP } from './text/matches';
+import { MATCH_TEXT, PICKUP_GAMES } from './text/matches';
 import { RECRUIT_TEXT } from './text/recruits';
 import { SKILL_TEXT } from './text/skills';
 import { LABELS } from './text/ui';
@@ -144,9 +144,11 @@ async function afterFixture(d: Director, fixtureId: string, outcome: Outcome): P
 
   if (fixtureId === FINAL_FIXTURE) return afterFinal(d, outcome);
 
-  if (fixtureId === PICKUP_FIXTURE) {
-    if (outcome === 'forfeit') return null;
-    const pool = won ? PICKUP.win : PICKUP.lose;
+  /* One of Zul's pickup games. */
+  if (PICKUP_FIXTURES.includes(fixtureId)) {
+    const text = PICKUP_GAMES[fixtureId];
+    if (!text || outcome === 'forfeit') return null;
+    const pool = won ? text.win : text.lose;
     await d.say(pool[state.stats.matches % pool.length]);
   }
   return null;
