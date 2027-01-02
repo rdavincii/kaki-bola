@@ -1,15 +1,19 @@
 /**
  * Showcase scene: the backdrop of the title screen and the character creator.
  *
- * A turntable on a street court at dusk, in front of a painted wall: an anime character on
- * real ground. The large surfaces (court, road, wall) are physically based materials from
- * mat() with their procedural detail; the small painted and moulded pieces share one
- * vertex-coloured mesh; the sky, the sun and the haze are the shared ones from setupSky()
- * and addLights(). The UI panel covers
- * the left half of a landscape screen, so the projection is shifted sideways: the camera's
- * optical axis, and the character on it, sits at three quarters of the screen width at any
- * aspect ratio. The vertical field of view is fixed, so the framing from head to feet is
- * the same on a 16:9 and a 21:9 phone.
+ * A street cage under a flyover at dusk, just before a game. Behind the character stands a
+ * concrete wall the crew has painted in the colour of its shirts; to the left the cage closes
+ * the court, with a block of flats in the dark beyond it. Both quiet and dark on purpose: the
+ * UI covers the left half of a landscape screen.
+ *
+ * The large surfaces (court, road, concrete, the crew's paint) are physically based materials
+ * from mat() with their procedural detail; small painted and moulded pieces share two
+ * vertex-coloured meshes; one see-through mesh lays dirt over all of it and one additive mesh
+ * the light. The sky, the sun and the haze are the shared ones from setupSky() and addLights().
+ *
+ * The projection is shifted sideways: the camera's optical axis, and the character on it, sits
+ * at three quarters of the screen width at any aspect ratio. The vertical field of view is
+ * fixed, so the framing from head to feet is the same on a 16:9 and a 21:9 phone.
  *
  * Stage space: the character stands at the origin and the camera looks toward -Z.
  * Everything is built in enter() and freed in exit().
@@ -26,8 +30,8 @@ import type {
   Surface,
 } from '../core/contracts';
 import { BALL_RADIUS, EMISSIVE_GLOW } from '../core/contracts';
-import { addLights, angleDelta, damp, mat, PALETTE, setupSky, type LightRig } from '../core/gfx';
-import { MeshBuilder, shade } from './builder';
+import { addLights, angleDelta, damp, lerp, mat, setupSky, type LightRig } from '../core/gfx';
+import { MeshBuilder, mixColor } from './builder';
 import { createCharacterRig } from './character';
 import {
   BLOB_MAT,
@@ -40,24 +44,50 @@ import {
   glowSpriteMaterial,
   netMaterial,
 } from './materials';
-import { createBallRig, createGoalGroup } from './props';
+import { createBallRig } from './props';
+import {
+  centred,
+  crack,
+  crewPaint,
+  drip,
+  fadeAcross,
+  fadeUp,
+  hash,
+  lettering,
+  onDrum,
+  onGround,
+  onWall,
+  rect,
+  shape,
+  speckle,
+  spot,
+  stroke,
+  textWidth,
+  wornLine,
+} from './wallpaint';
 
 /* ------------------------------------------------------------------ */
 /* Layout                                                              */
 /* ------------------------------------------------------------------ */
 
-const STAGE_R = 1.05;
+/** The plinth: a raised concrete collar whose iron lid turns with the character. */
+const STAGE_R = 1.02;
 const STAGE_H = 0.14;
+const LID_R = 0.8;
 
-/** Front face of the wall. The fence continues on the same line to the left. */
+/** Front face of the painted wall. */
 const WALL_Z = -3;
-const WALL_X0 = -1.89;
+const WALL_X0 = -1.95;
 const WALL_X1 = 10;
-const WALL_H = 3.9;
-const FENCE_Z = -3.15;
-const FENCE_H = 2.5;
-const FENCE_X0 = -34;
-const FENCE_X1 = -2.4;
+const WALL_H = 4.2;
+/** The flyover pillar that ends the wall on the left. */
+const PILLAR_X0 = -2.45;
+const PILLAR_Z = -2.62;
+/** The cage that closes the court from the pillar to the left. */
+const CAGE_X0 = -34;
+const CAGE_Z = -2.95;
+const CAGE_H = 4.1;
+const CAGE_WALL_H = 0.5;
 
 const CAM_Y = 1.5;
 const CAM_Z = 5.45;
@@ -70,14 +100,9 @@ const WIDE_ASPECT = 1.2;
 /** Where the optical axis sits across the screen on a landscape screen: 0.5 + 0.25. */
 const VIEW_SHIFT = -0.25;
 
-/** Centre of the mural on the wall: right behind the head as the camera sees it. */
-const HALO_X = 0;
-const HALO_Y = 1.8;
-const HALO_R = 0.98;
-
-const LAMP_X = -2.12;
-const LAMP_Y = 2.45;
-const LAMP_Z = -2.42;
+/** The floodlight on the pillar, and the spot on the court it points at. */
+const LAMP = new THREE.Vector3(-1.98, 2.62, -2.28);
+const LAMP_AIM = new THREE.Vector3(0.5, 0.5, 0.6);
 
 /** Turntable angle that shows the character three-quarter front, turned toward the menu. */
 const FRONT_YAW = -0.3;
@@ -85,42 +110,33 @@ const SPIN = 0.4;
 const HOLD_AFTER_LOOK = 2.4;
 const FLOURISHES: readonly OneShot[] = ['stepover', 'wave', 'roulette'];
 
-const WALL_COLOR = 0xeadcc0;
-const DADO = 0x453f74;
-const TEAL = 0x2f9aa0;
-const TEAL_DARK = 0x1f6f78;
-const LINE_WHITE = 0xf4f1e8;
-const METAL = 0x7b8591;
-const WINDOW_LIT = 0xffd98a;
+const WALL_COLOR = 0x8b8984;
+const MASONRY = 0x7b7876;
+const COURT = 0x44545c;
+const ROAD = 0x35343d;
+const CHALK = 0xcfcdc2;
+const STEEL = 0x2b2c36;
+const PAPER = 0xa79f8b;
+const PAPER_RED = 0x9c3a2b;
+const PAPER_NAVY = 0x2a2d42;
+const WINDOW_LIT = 0xffc878;
 /** Lit windows are this many times brighter than their colour: they glow through the haze. */
-const WINDOW_GAIN = 2.2;
-const FLAG_COLORS: readonly number[] = [PALETTE.sambal, PALETTE.kunyit, PALETTE.pandan, PALETTE.langit, PALETTE.cream, PALETTE.ungu];
+const WINDOW_GAIN = 1.1;
 
 /* ------------------------------------------------------------------ */
-/* Static set (lit, receives shadows)                                   */
+/* Large surfaces                                                      */
 /* ------------------------------------------------------------------ */
-
-/** Matrix that lays a shape built flat on the XZ plane onto a vertical plane facing +Z. */
-function upright(x: number, y: number, z: number, sx = 1, sy = 1): THREE.Matrix4 {
-  const m = new THREE.Matrix4().makeRotationX(Math.PI / 2);
-  m.multiply(new THREE.Matrix4().makeScale(sx, 1, sy));
-  return m.setPosition(x, y, z);
-}
 
 /** Horizontal rectangle facing up. */
 function flat(b: MeshBuilder, x0: number, x1: number, z0: number, z1: number, y: number): void {
   b.quad(x0, y, z1, x1, y, z1, x1, y, z0, x0, y, z0);
 }
 
-/** Vertical rectangle facing +Z. */
-function face(b: MeshBuilder, x0: number, x1: number, y0: number, y1: number, z: number): void {
-  b.quad(x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z);
-}
-
 interface SetPiece {
   name: string;
   geometry: THREE.BufferGeometry;
   material: THREE.Material;
+  casts: boolean;
 }
 
 /**
@@ -129,184 +145,279 @@ interface SetPiece {
  */
 function buildSurfaces(): SetPiece[] {
   const pieces: SetPiece[] = [];
-  const surface = (name: string, color: number, kind: Surface, fill: (b: MeshBuilder) => void): void => {
+  const surface = (name: string, color: number, kind: Surface, casts: boolean, fill: (b: MeshBuilder) => void): void => {
     const b = new MeshBuilder();
     fill(b);
-    pieces.push({ name, geometry: b.build({ noColor: true }), material: mat(color, { surface: kind }) });
+    pieces.push({ name, geometry: b.build({ noColor: true }), material: mat(color, { surface: kind }), casts });
   };
 
-  /* Ground: open ground, the road behind the fence, then the court in layers. */
-  surface('ground', 0x8d8791, 'concrete', (b) => flat(b, -160, 90, -122, 14, 0));
-  surface('road', 0x55525f, 'asphalt', (b) => flat(b, -160, WALL_X0 - 0.5, -11.5, FENCE_Z - 0.2, 0.004));
-  surface('pavement', 0x9c97a0, 'paving', (b) => flat(b, -160, WALL_X0 - 0.5, -13.6, -11.5, 0.008));
-  surface('court-surround', PALETTE.courtRed, 'paint', (b) => flat(b, FENCE_X0, 9.4, WALL_Z, 14, 0.006));
-  surface('court', PALETTE.courtBlue, 'paint', (b) => flat(b, FENCE_X0 + 0.8, 8.6, WALL_Z + 0.78, 14, 0.012));
-
-  /* Kerb under the fence. */
-  surface('kerb', PALETTE.concrete, 'concrete', (b) => {
-    b.box((FENCE_X0 + FENCE_X1) / 2 - 0.1, 0.08, FENCE_Z, FENCE_X1 - FENCE_X0 + 0.5, 0.16, 0.3);
-  });
-
-  /* Wall and the pillar at its left end. */
-  surface('wall', WALL_COLOR, 'plaster', (b) => {
+  surface('road', ROAD, 'asphalt', false, (b) => flat(b, -160, 90, -122, WALL_Z, 0));
+  surface('court', COURT, 'asphalt', false, (b) => flat(b, CAGE_X0, 10, WALL_Z, 14, 0.006));
+  surface('wall', WALL_COLOR, 'concrete', false, (b) => {
     b.box((WALL_X0 + WALL_X1) / 2, WALL_H / 2, WALL_Z - 0.15, WALL_X1 - WALL_X0, WALL_H, 0.3);
   });
-  surface('pillar', shade(WALL_COLOR, 0.92), 'plaster', (b) => {
-    b.box(WALL_X0 - 0.23, (WALL_H + 0.3) / 2, WALL_Z - 0.1, 0.46, WALL_H + 0.3, 0.5);
+  surface('masonry', MASONRY, 'concrete', true, (b) => {
+    b.box((PILLAR_X0 + WALL_X0) / 2, WALL_H / 2 + 0.1, PILLAR_Z - 0.4, WALL_X0 - PILLAR_X0, WALL_H + 0.2, 0.8);
+    b.box((CAGE_X0 + PILLAR_X0) / 2, CAGE_WALL_H / 2, CAGE_Z, PILLAR_X0 - CAGE_X0, CAGE_WALL_H, 0.2);
+    // The plinth, with a worn edge.
+    b.loft(
+      [
+        [0, STAGE_R, STAGE_R],
+        [STAGE_H - 0.018, STAGE_R, STAGE_R],
+        [STAGE_H, STAGE_R - 0.02, STAGE_R - 0.02],
+      ],
+      { sides: 48, phase: 0, capBottom: false },
+    );
   });
-
   return pieces;
 }
 
+/* ------------------------------------------------------------------ */
+/* The crew's paint                                                    */
+/* ------------------------------------------------------------------ */
+
+/** What the crew wrote, as large as the wall allows: "solid!", what people shout at a good shot. */
+const SHOUT = ['PA', 'DU'] as const;
+const SHOUT_CAP = 1.2;
+const SHOUT_Y = 1.0;
+/** The character stands in the gap, so nothing is written behind the head and the shoulders. */
+const SHOUT_GAP: readonly [number, number] = [-0.31, 0.39];
+
 /**
- * Everything painted on those surfaces (`painted`: lines, the mural, the poster) and
- * everything standing in front of them (`props`: fence, pipe, lamp, cones, cooler), as two
- * vertex-coloured meshes. Only the props cast shadows: paint lies a few millimetres off
- * its wall and would shadow it.
+ * The coat and the lettering, one mesh each. Their colours come from the shirt and change
+ * while the player edits the character, so they carry no colour of their own.
+ */
+function buildCrewPaint(): { coat: THREE.BufferGeometry; letters: THREE.BufferGeometry } {
+  const coat = new MeshBuilder();
+  const at = onWall(0, 0, WALL_Z + 0.004);
+  const passes = 16, pitch = 0.245;
+  for (let i = 0; i < passes; i++) {
+    const t = i / (passes - 1);
+    // Leaning passes, each begun and ended where the arm happened to be.
+    const x = -1.74 + i * pitch;
+    const top = 2.66 + 0.1 * Math.sin(i * 1.9) + 0.13 * hash(i, 3) - (t > 0.86 ? 0.5 : 0) - (t < 0.08 ? 0.42 : 0);
+    const foot = 0.74 + 0.1 * Math.sin(i * 2.3 + 1) - 0.14 * hash(i, 4) + (t < 0.15 ? 0.3 : 0);
+    stroke(coat, at, x - 0.1, foot, x + 0.1, top, 0.262, i * 3.1, 0.07, i < 2 || i > 13 ? 0.7 : 0.22);
+  }
+  // Runs where the roller was too wet.
+  for (const [x, y, len] of [[-1.28, 0.78, 0.34], [-0.86, 0.72, 0.2], [0.72, 0.68, 0.42], [1.14, 0.76, 0.24], [1.62, 0.86, 0.36]]) {
+    drip(coat, at, x, y, len, 0.022);
+  }
+  speckle(coat, at, 0.05, 1.68, 2.0, 1.08, 210, 0.02, 11);
+  // The council's sign, answered: the first word is rolled over (see buildSet).
+  const over = onWall(SIGN_X, SIGN_Y, WALL_Z + 0.016);
+  stroke(coat, over, -0.04, 0.33, 1.08, 0.4, 0.062, 71, 0.05, 0);
+  drip(coat, over, 0.3, 0.33, 0.15, 0.012);
+  drip(coat, over, 0.78, 0.36, 0.1, 0.012);
+
+  // The middle of the court, rolled in the same paint and half worn away again.
+  const court = onGround(0, 0, 0.009);
+  for (let i = 0; i < 24; i++) {
+    const y = -1.72 + i * 0.15;
+    const reach = Math.sqrt(Math.max(0, 1.84 * 1.84 - y * y));
+    // Nothing under the plinth, and bare court wherever boots have been.
+    const hidden = Math.sqrt(Math.max(0, 0.95 * 0.95 - y * y));
+    for (let x = -reach, k = 0; x < reach - 0.1; k++) {
+      const len = Math.min(0.16 + 0.75 * hash(i, k + 50), reach - x);
+      const bare = hash(Math.floor(i / 2), k + 7) < 0.42;
+      if (!bare && (x + len < -hidden || x > hidden)) stroke(coat, court, x, y, x + len, y, 0.15, i * 7 + k, 0.05);
+      else if (!bare && x < -hidden) stroke(coat, court, x, y, -hidden, y, 0.15, i * 7 + k, 0.05);
+      else if (!bare && x + len > hidden) stroke(coat, court, hidden, y, x + len, y, 0.15, i * 7 + k, 0.05);
+      x += len + (bare ? 0 : 0.03);
+    }
+  }
+
+  const letters = new MeshBuilder();
+  const on = onWall(0, SHOUT_Y, WALL_Z + 0.008);
+  const left = SHOUT_GAP[0] - textWidth(SHOUT[0], SHOUT_CAP);
+  const right = SHOUT_GAP[1] + lettering(letters, on, SHOUT[1], SHOUT_GAP[1], 0, SHOUT_CAP);
+  lettering(letters, on, SHOUT[0], left, 0, SHOUT_CAP);
+  for (const [x, len] of [[left + 0.09, 0.3], [left + 0.19, 0.12], [-0.95, 0.2], [0.47, 0.16], [right - 0.3, 0.26], [right - 0.5, 0.1]]) {
+    drip(letters, on, x, 0.01, len, 0.018);
+  }
+  return { coat: coat.build({ noColor: true }), letters: letters.build({ noColor: true }) };
+}
+
+/* ------------------------------------------------------------------ */
+/* Everything else painted, pasted or standing there                   */
+/* ------------------------------------------------------------------ */
+
+const SIGN_X = -1.78;
+const SIGN_Y = 2.34;
+
+type Sheet = 'kaki' | 'final' | 'panna';
+
+/** A match poster, 0.44 x 0.62 m, printed in two colours. `torn` takes a corner off. */
+function poster(b: MeshBuilder, x: number, y: number, z: number, turn: number, kind: Sheet, torn: 'none' | 'top' | 'side' | 'half'): void {
+  const W = 0.44, H = 0.62;
+  const sheet = onWall(x, y, z, turn);
+  const ink = onWall(x, y, z + 0.003, turn);
+  const ground = kind === 'final' ? PAPER_NAVY : PAPER;
+  const top = torn === 'half' ? H * 0.5 : H;
+  const outline: [number, number][] = [[0, 0], [W, 0]];
+  if (torn === 'side') outline.push([W, 0.13], [W - 0.05, 0.17], [W - 0.03, 0.22], [W - 0.07, 0.27], [W, 0.31]);
+  if (torn === 'half') outline.push([W, top - 0.06], [W * 0.82, top - 0.02], [W * 0.66, top - 0.07], [W * 0.4, top + 0.02], [W * 0.22, top - 0.03], [0, top + 0.05]);
+  else if (torn === 'top') outline.push([W, H - 0.19], [W - 0.05, H - 0.15], [W - 0.07, H - 0.07], [W - 0.14, H - 0.05], [W - 0.17, H], [0, H]);
+  else outline.push([W, H], [0, H]);
+  // The white core of the paper shows along a tear.
+  b.color(0xb9b3a4);
+  if (torn !== 'none') shape(b, onWall(x + 0.008, y + 0.008, z - 0.002, turn), outline);
+  b.color(ground);
+  shape(b, sheet, outline);
+
+  if (kind === 'kaki') {
+    // "Looking for a mate": kaki is the friend you play with.
+    b.color(PAPER_RED);
+    rect(b, ink, 0.03, 0.03, W - 0.03, 0.14);
+    b.color(PAPER);
+    centred(b, onWall(x, y, z + 0.006, turn), 'SABTU 5 PTG', W / 2, 0.06, 0.05);
+    b.color(PAPER_NAVY);
+    centred(b, ink, '3 LAWAN 3', W / 2, 0.175, 0.068);
+    if (top === H) {
+      centred(b, ink, 'KAKI', W / 2, 0.275, 0.135, W - 0.08);
+      b.color(PAPER_RED);
+      centred(b, ink, 'CARI', W / 2 - 0.05, 0.445, 0.1);
+    }
+  } else if (kind === 'final') {
+    b.color(PAPER_RED);
+    rect(b, ink, 0, 0.205, W, 0.3);
+    b.color(PAPER);
+    centred(b, ink, 'DI BAWAH JEJAMBAT', W / 2, 0.05, 0.036, W - 0.08);
+    centred(b, ink, 'MASUK PERCUMA', W / 2, 0.115, 0.045);
+    centred(b, onWall(x, y, z + 0.006, turn), 'GENG BESI', W / 2, 0.222, 0.062);
+    if (top === H) centred(b, ink, 'FINAL', W / 2, 0.38, 0.16, W - 0.08);
+  } else {
+    b.color(PAPER_NAVY);
+    rect(b, ink, 0, 0, W, 0.05);
+    centred(b, ink, 'MALAM INI', W / 2, 0.085, 0.07);
+    b.color(PAPER_RED);
+    centred(b, ink, 'PANNA', W / 2, 0.2, 0.12, W - 0.08);
+    if (top === H) {
+      b.color(PAPER_NAVY);
+      b.transform(null);
+      const ring = onWall(x + W / 2 - 0.02, y + 0.455, z + 0.003, turn);
+      for (let i = 0; i < 10; i++) {
+        const a0 = (i / 10) * Math.PI * 2, a1 = ((i + 1) / 10) * Math.PI * 2;
+        shape(b, ring, [[0, 0], [Math.cos(a0) * 0.085, Math.sin(a0) * 0.085], [Math.cos(a1) * 0.085, Math.sin(a1) * 0.085]]);
+      }
+      b.color(PAPER);
+      const spot5: [number, number][] = [];
+      for (let i = 0; i < 5; i++) spot5.push([Math.sin((i / 5) * Math.PI * 2) * 0.034, Math.cos((i / 5) * Math.PI * 2) * 0.034]);
+      shape(b, onWall(x + W / 2 - 0.02, y + 0.455, z + 0.006, turn), spot5);
+    }
+  }
+}
+
+/** The lamp head, built looking along +Z at the origin. */
+function lampMatrix(): THREE.Matrix4 {
+  return new THREE.Matrix4().lookAt(LAMP_AIM, LAMP, new THREE.Vector3(0, 1, 0)).setPosition(LAMP);
+}
+
+/**
+ * Everything painted or pasted on the surfaces (`painted`) and everything standing in front
+ * of them (`props`), as two vertex-coloured meshes. Only the props cast shadows: paint lies a
+ * few millimetres off its wall and would shadow it.
  */
 function buildSet(): { painted: THREE.BufferGeometry; props: THREE.BufferGeometry } {
   const b = new MeshBuilder();
   const p = new MeshBuilder();
 
-  /* Road markings and court lines. */
-  p.color(0xe8c45a);
-  for (let x = -70; x < -5; x += 3.2) flat(p, x, x + 1.5, -7.45, -7.3, 0.009);
-  p.color(LINE_WHITE);
-  flat(p, FENCE_X0 + 0.8, 8.6, WALL_Z + 0.78, WALL_Z + 0.86, 0.018);
-  flat(p, -0.04, 0.04, WALL_Z + 0.86, 14, 0.018);
-  p.annulus(0, 0.018, 0, 1.8, 1.88, 44);
+  /* The council's sign: NO BALL GAMES. The crew rolled over the "no" (see buildCrewPaint). */
+  const plate = onWall(SIGN_X, SIGN_Y, WALL_Z + 0.008);
+  const print = onWall(SIGN_X, SIGN_Y, WALL_Z + 0.012);
+  p.color(0xb9b6a9);
+  rect(p, plate, -0.06, -0.06, 1.1, 0.52);
+  p.color(0x1f2029);
+  centred(p, print, 'DILARANG', 0.52, 0.28, 0.18, 1.04);
+  centred(p, print, 'MAIN BOLA', 0.52, 0.01, 0.22, 1.04);
 
-  const z1 = WALL_Z + 0.006;
-  const z2 = WALL_Z + 0.012;
-  const z3 = WALL_Z + 0.018;
+  /* Flyposting, left and right of the legs. */
+  const z = WALL_Z + 0.012;
+  poster(p, -1.9, 0.28, z, 0.02, 'final', 'side');
+  poster(p, -1.43, 0.25, z + 0.006, -0.03, 'kaki', 'none');
+  poster(p, -0.97, 0.29, z, 0.015, 'panna', 'half');
+  poster(p, 0.8, 0.27, z, -0.02, 'kaki', 'top');
+  poster(p, 1.27, 0.24, z + 0.006, 0.03, 'panna', 'none');
+  poster(p, 1.75, 0.28, z, -0.01, 'final', 'half');
 
-  /* Painted dado with a stripe on top. */
-  p.color(DADO);
-  face(p, WALL_X0, WALL_X1, 0, 0.75, z1);
-  p.color(shade(DADO, 0.72));
-  face(p, WALL_X0, WALL_X1, 0, 0.09, z2);
-  p.color(PALETTE.kunyit);
-  face(p, WALL_X0, WALL_X1, 0.75, 0.83, z1);
+  /* Court paint that boots have worn: the back line, the circle and the halfway line. */
+  p.color(CHALK);
+  const court = onGround(0, 0, 0.012);
+  wornLine(p, court, (t) => [lerp(-9, 8.6, t), 2.2], 0.085, 130, 5);
+  wornLine(p, court, (t) => [Math.sin(t * Math.PI * 2) * 1.9, Math.cos(t * Math.PI * 2) * 1.9], 0.085, 90, 9);
+  wornLine(p, court, (t) => [0, lerp(-1.9, -4, t)], 0.085, 14, 13);
+  wornLine(p, court, (t) => [0, lerp(1.9, 2.2, t)], 0.085, 3, 15);
 
-  /* Mural: a two-tone disc with a ring, and speed bars flying off both sides. */
-  p.transform(upright(HALO_X, HALO_Y, z2));
-  p.color(TEAL_DARK).disc(0, 0, 0, HALO_R, 40);
-  p.transform(upright(HALO_X, HALO_Y, z3));
-  p.color(TEAL).disc(0, 0, 0, HALO_R * 0.72, 40);
-  p.color(PALETTE.kunyit).annulus(0, 0, 0, HALO_R, HALO_R + 0.09, 40);
-  p.transform(null);
-  const bars: readonly (readonly [number, number, number])[] = [
-    [HALO_Y + 0.32, 0.42, PALETTE.kunyit],
-    [HALO_Y, 0.62, PALETTE.sambal],
-    [HALO_Y - 0.32, 0.42, TEAL_DARK],
-  ];
-  for (const [y, len, color] of bars) {
-    const dy = y - HALO_Y;
-    const start = Math.sqrt((HALO_R + 0.09) * (HALO_R + 0.09) - dy * dy) + 0.08;
-    p.color(color);
-    face(p, HALO_X + start, HALO_X + start + len, y - 0.08, y + 0.08, z2);
-    face(p, HALO_X - start - len, HALO_X - start, y - 0.08, y + 0.08, z2);
+  /* The name of the place, stencilled round the plinth. */
+  p.color(CHALK);
+  centred(p, onDrum(STAGE_R + 0.005, 0), 'TAMAN HARMONI', -0.03, 0.026, 0.078);
+
+  /* Cage: posts and rails. The chain-link is a separate textured mesh. */
+  b.color(STEEL);
+  for (let x = PILLAR_X0 - 0.08, i = 0; x > CAGE_X0; x -= 2.3, i++) {
+    b.box(x, (CAGE_H + CAGE_WALL_H) / 2, CAGE_Z, 0.075, CAGE_H - CAGE_WALL_H, 0.075);
+  }
+  for (const y of [CAGE_WALL_H + 0.06, 2.06]) {
+    b.box((CAGE_X0 + PILLAR_X0) / 2, y, CAGE_Z, PILLAR_X0 - CAGE_X0, 0.045, 0.045);
   }
 
-  /* Drain pipe on the right. */
-  b.color(0x6f7a86);
+  /* Floodlight: arm, head, visor, and its cable along the wall. */
+  b.color(0x23242d);
+  b.beam(WALL_X0 - 0.2, LAMP.y + 0.34, PILLAR_Z - 0.02, LAMP.x, LAMP.y + 0.12, LAMP.z - 0.05, 0.05);
+  const head = lampMatrix();
+  b.transform(head);
+  b.box(0, 0, -0.02, 0.46, 0.3, 0.13);
+  b.box(0, 0.17, 0.07, 0.48, 0.02, 0.2);
+  for (let i = -2; i <= 2; i++) b.box(i * 0.09, 0, -0.11, 0.02, 0.26, 0.07);
+  b.transform(null);
+
+  /* Drain pipe with its clamps. */
+  b.color(0x6d6a68);
   b.loft(
     [
-      [0, 0.055, 0.055, 2.02, WALL_Z + 0.075],
-      [WALL_H, 0.055, 0.055, 2.02, WALL_Z + 0.075],
+      [0, 0.05, 0.05, 2.34, WALL_Z + 0.07],
+      [WALL_H, 0.05, 0.05, 2.34, WALL_Z + 0.07],
     ],
-    { sides: 6, phase: 0, capBottom: false, capTop: false },
+    { sides: 7, phase: 0, capBottom: false, capTop: false },
   );
-  b.color(0x59626d);
-  b.box(2.02, 0.95, WALL_Z + 0.05, 0.17, 0.05, 0.1);
-  b.box(2.02, 2.35, WALL_Z + 0.05, 0.17, 0.05, 0.1);
+  b.color(0x3f3e42);
+  for (const y of [0.55, 2.1]) b.box(2.34, y, WALL_Z + 0.05, 0.16, 0.05, 0.1);
 
-  /* Poster on the pillar. */
-  const pz = WALL_Z + 0.15 + 0.006;
-  p.color(PALETTE.cream);
-  face(p, WALL_X0 - 0.4, WALL_X0 - 0.06, 1.22, 1.72, pz);
-  p.color(PALETTE.sambal);
-  face(p, WALL_X0 - 0.37, WALL_X0 - 0.09, 1.5, 1.69, pz + 0.006);
-  p.color(PALETTE.ink);
-  for (let i = 0; i < 3; i++) face(p, WALL_X0 - 0.37, WALL_X0 - 0.13 - i * 0.05, 1.28 + i * 0.065, 1.31 + i * 0.065, pz + 0.006);
-
-  /* Wall lamp on the pillar: bracket, shade, bulb. */
-  b.color(0x3a3d48);
-  b.beam(LAMP_X, LAMP_Y + 0.2, WALL_Z + 0.15, LAMP_X, LAMP_Y + 0.26, LAMP_Z, 0.05);
-  b.loft(
-    [
-      [LAMP_Y + 0.02, 0.2, 0.2, LAMP_X, LAMP_Z],
-      [LAMP_Y + 0.2, 0.05, 0.05, LAMP_X, LAMP_Z],
-    ],
-    { sides: 8, phase: 0 },
-  );
-
-  /* Fence posts and rails. The netting is a separate textured mesh. */
-  b.color(METAL);
-  let post = 0;
-  for (let x = FENCE_X1; x > FENCE_X0; x -= 2.6, post++) {
-    const tall = post % 2 === 0;
-    b.box(x, 0.16 + (FENCE_H + (tall ? 0.5 : 0)) / 2, FENCE_Z, 0.07, FENCE_H + (tall ? 0.5 : 0), 0.07);
+  /* A plastic stool from the mamak stall, somebody's iced tea in a bag on it, slippers below. */
+  const sx = 1.72, sz = -2.2;
+  b.color(0x2c6a86);
+  for (const [dx, dz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    b.tbox([
+      [0, 0.03, 0.03, sx + dx * 0.15, sz + dz * 0.15],
+      [0.4, 0.035, 0.035, sx + dx * 0.115, sz + dz * 0.115],
+    ], { capBottom: false });
   }
-  b.box((FENCE_X0 + FENCE_X1) / 2, FENCE_H + 0.16, FENCE_Z, FENCE_X1 - FENCE_X0, 0.05, 0.05);
-  b.box((FENCE_X0 + FENCE_X1) / 2, 0.22, FENCE_Z, FENCE_X1 - FENCE_X0, 0.04, 0.04);
-
-  /* Bunting strung from one tall post to the next. */
-  const bz = FENCE_Z + 0.03;
-  const topY = FENCE_H + 0.62;
-  const sagAt = (t: number): number => topY - 0.34 * 4 * t * (1 - t);
-  let flag = 0;
-  for (let x1 = FENCE_X1; x1 - 5.2 > FENCE_X0; x1 -= 5.2) {
-    const x0 = x1 - 5.2;
-    b.color(0x3a3340);
-    for (let i = 0; i < 8; i++) {
-      const t0 = i / 8, t1 = (i + 1) / 8;
-      b.beam(x0 + 5.2 * t0, sagAt(t0), bz, x0 + 5.2 * t1, sagAt(t1), bz, 0.02);
-    }
-    for (let t = 0.07; t < 0.95; t += 0.086, flag++) {
-      const x = x0 + 5.2 * t;
-      const y = sagAt(t) - 0.01;
-      b.color(FLAG_COLORS[flag % FLAG_COLORS.length]);
-      b.tri(x - 0.12, y, bz, x, y - 0.29, bz, x + 0.12, y, bz);
-    }
+  b.tbox([
+    [0.33, 0.145, 0.145, sx, sz],
+    [0.41, 0.15, 0.15, sx, sz],
+    [0.43, 0.14, 0.14, sx, sz],
+  ]);
+  b.color(0xb9764a);
+  b.loft([[0.43, 0.035, 0.035, sx - 0.03, sz], [0.47, 0.055, 0.05, sx - 0.03, sz], [0.55, 0.03, 0.03, sx - 0.03, sz], [0.6, 0.035, 0.03, sx - 0.03, sz]], { sides: 7 });
+  b.color(0xc9503e);
+  b.beam(sx - 0.03, 0.53, sz, sx + 0.02, 0.69, sz + 0.02, 0.012);
+  for (const [dx, dz, turn] of [[-0.42, 0.3, 0.3], [-0.27, 0.36, 0.05]]) {
+    b.transform(new THREE.Matrix4().makeRotationY(turn).setPosition(sx + dx, 0, sz + dz));
+    b.color(0x24343f);
+    b.loft([[0.008, 0.05, 0.13], [0.03, 0.05, 0.13]], { sides: 10, power: 2.6, phase: 0 });
+    b.color(CHALK);
+    b.beam(-0.04, 0.03, 0.0, 0, 0.055, 0.06, 0.012);
+    b.beam(0.04, 0.03, 0.0, 0, 0.055, 0.06, 0.012);
   }
-
-  /* Training cones and a cooler box by the wall. */
-  const cone = (x: number, z: number, s: number): void => {
-    b.color(0xf2762a);
-    b.loft(
-      [
-        [0, 0.17 * s, 0.17 * s, x, z],
-        [0.03 * s, 0.17 * s, 0.17 * s, x, z],
-      ],
-      { sides: 4, phase: 0.5 },
-    );
-    b.loft(
-      [
-        [0.03 * s, 0.115 * s, 0.115 * s, x, z],
-        [0.17 * s, 0.083 * s, 0.083 * s, x, z],
-        [0.26 * s, 0.062 * s, 0.062 * s, x, z],
-        [0.44 * s, 0.024 * s, 0.024 * s, x, z],
-      ],
-      { sides: 8, phase: 0, capBottom: false, colors: [0xf2762a, LINE_WHITE, 0xf2762a] },
-    );
-  };
-  cone(-1.3, -2.35, 1);
-  cone(-0.98, -2.02, 0.9);
-  b.color(PALETTE.langit);
-  b.box(1.5, 0.19, -2.5, 0.56, 0.38, 0.36);
-  b.color(LINE_WHITE);
-  b.box(1.5, 0.415, -2.5, 0.6, 0.07, 0.4);
-  b.color(0x3a3d48);
-  b.box(1.5, 0.47, -2.5, 0.3, 0.04, 0.05);
+  b.transform(null);
 
   return { painted: p.build(), props: b.build() };
 }
 
-/** Chain-link netting of the fence: one quad with the tiling net texture. */
-function buildFenceNet(): THREE.BufferGeometry {
-  const x0 = FENCE_X0, x1 = FENCE_X1, y0 = 0.16, y1 = FENCE_H + 0.16, z = FENCE_Z;
-  const k = 1 / (0.1 * Math.SQRT2);
+/** Chain-link of the cage: one quad with the tiling net texture. */
+function buildCageNet(): THREE.BufferGeometry {
+  const x0 = CAGE_X0, x1 = PILLAR_X0, y0 = CAGE_WALL_H, y1 = CAGE_H, z = CAGE_Z;
+  const k = 1 / (0.09 * Math.SQRT2);
   const corners: readonly (readonly [number, number])[] = [
     [x0, y0], [x1, y0], [x1, y1],
     [x0, y0], [x1, y1], [x0, y1],
@@ -328,204 +439,237 @@ function buildFenceNet(): THREE.BufferGeometry {
 }
 
 /* ------------------------------------------------------------------ */
-/* Turntable                                                           */
+/* The lid                                                             */
 /* ------------------------------------------------------------------ */
 
-function buildTurntable(): THREE.BufferGeometry {
+/** Cast-iron cover: a rim, a grid of studs worn bright by shoes, two lifting slots. */
+function buildLid(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-  const sides = 32;
-  const R = STAGE_R;
-  // Dark skirt on the ground.
-  b.color(PALETTE.ink);
-  b.loft(
-    [
-      [0, R + 0.03, R + 0.03],
-      [0.04, R + 0.03, R + 0.03],
-    ],
-    { sides, phase: 0, capBottom: false },
-  );
-  // Rim: yellow with dark blocks, so the turning reads from the side.
-  const y0 = 0.04, y1 = STAGE_H - 0.02, rTop = R - 0.02;
-  for (let j = 0; j < sides; j++) {
-    const a0 = (j / sides) * Math.PI * 2;
-    const a1 = ((j + 1) / sides) * Math.PI * 2;
-    const c0 = Math.cos(a0), s0 = Math.sin(a0);
-    const c1 = Math.cos(a1), s1 = Math.sin(a1);
-    b.color(j % 4 === 0 ? PALETTE.ink : PALETTE.kunyit);
-    b.quad(c0 * R, y0, s0 * R, c0 * R, y1, s0 * R, c1 * R, y1, s1 * R, c1 * R, y0, s1 * R);
-    // Bevel up to the top.
-    b.color(0xfff4dc);
-    b.quad(c0 * R, y1, s0 * R, c0 * rTop, STAGE_H, s0 * rTop, c1 * rTop, STAGE_H, s1 * rTop, c1 * R, y1, s1 * R);
-    // Top: eight wedges in two close tones.
-    b.color((j >> 2) % 2 === 0 ? 0xf1e4c6 : 0xe3d2ae);
-    b.tri(0, STAGE_H, 0, c1 * rTop, STAGE_H, s1 * rTop, c0 * rTop, STAGE_H, s0 * rTop);
+  const base = 0x4b4d55, worn = 0x7d7c7c, rim = 0x63646a, dark = 0x26272f;
+  const y = STAGE_H;
+  // The gap round it, then the plate.
+  b.color(dark).disc(0, y + 0.001, 0, LID_R + 0.025, 40);
+  b.color(base).disc(0, y + 0.003, 0, LID_R, 40);
+  b.color(rim).annulus(0, y + 0.005, 0, LID_R - 0.075, LID_R, 40);
+  const pitch = 0.098, half = 0.033;
+  const reach = LID_R - 0.1;
+  for (let i = -8; i <= 8; i++) {
+    for (let j = -8; j <= 8; j++) {
+      const x = (i + 0.5 * (j & 1)) * pitch, z = j * pitch * 0.9;
+      const r = Math.hypot(x, z);
+      if (r + half * 1.3 > reach) continue;
+      // Shoes polish the middle; the rest keeps its dirt.
+      b.color(mixColor(rim, worn, (1 - r / reach) * 0.7 + 0.5 * hash(i + 40, j)));
+      b.quad(x - half, y + 0.006, z, x, y + 0.006, z + half, x + half, y + 0.006, z, x, y + 0.006, z - half);
+    }
   }
-  // Painted rings on top.
-  b.color(PALETTE.sambal).annulus(0, STAGE_H + 0.003, 0, 0.8, 0.86, sides);
-  b.color(TEAL_DARK).annulus(0, STAGE_H + 0.003, 0, 0.42, 0.46, sides);
+  b.color(dark);
+  for (const s of [-1, 1]) b.box(s * (LID_R - 0.15), y + 0.005, 0, 0.05, 0.006, 0.12);
   return b.build();
+}
+
+/* ------------------------------------------------------------------ */
+/* Dirt: dark, see-through, over paint and concrete alike               */
+/* ------------------------------------------------------------------ */
+
+function buildGrime(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
+  const K = 0xffffff; // the material is black: only the strength counts
+  const wall = onWall(0, 0, WALL_Z + 0.022);
+  const pillar = onWall(0, 0, PILLAR_Z + 0.004);
+  const ground = onGround(0, 0, 0.016);
+
+  /* Joints of the formwork, and the holes its ties left. */
+  b.color(K, 0.42);
+  for (const y of [0.92, 2.14, 3.36]) rect(b, wall, WALL_X0, y - 0.008, 7, y + 0.008);
+  for (let x = WALL_X0 + 1.22, i = 0; x < 7; x += 1.83, i++) {
+    rect(b, wall, x - 0.007, 0, x + 0.007, WALL_H);
+  }
+  b.color(K, 0.6);
+  for (let x = WALL_X0 + 0.32; x < 4; x += 0.61) {
+    for (const y of [0.62, 1.53, 2.75]) {
+      const ring: [number, number][] = [];
+      for (let i = 0; i < 7; i++) ring.push([x + Math.cos(i * 0.9) * 0.021, y + Math.sin(i * 0.9) * 0.021]);
+      shape(b, wall, ring);
+    }
+  }
+  /* Every other panel came out darker than its neighbours. */
+  [[0, 0.92], [0.92, 2.14], [2.14, 3.36]].forEach(([y0, y1], row) => {
+    for (let i = row % 2; i < 4; i += 2) {
+      const x0 = Math.max(WALL_X0, WALL_X0 + 1.22 + (i - 1) * 1.83), x1 = WALL_X0 + 1.22 + i * 1.83;
+      fadeUp(b, wall, x0, y0, x1, y1, K, 0.1 + 0.16 * hash(i, row), 0.1 + 0.12 * hash(i + 9, row));
+    }
+  });
+
+  /* Rain: streaks from the top and below the joints, damp at the foot. */
+  for (let i = 0; i < 34; i++) {
+    const x = WALL_X0 + 0.05 + hash(i, 61) * 4.9;
+    const from = hash(i, 62) < 0.6 ? 3.4 : hash(i, 63) < 0.5 ? 2.14 : 0.92;
+    const len = 0.3 + 1.1 * hash(i, 64), w = 0.02 + 0.075 * hash(i, 65);
+    fadeUp(b, wall, x - w, Math.max(0.01, from - len), x + w, from, K, 0, 0.2 + 0.28 * hash(i, 66));
+  }
+  for (let i = 0; i < 9; i++) {
+    const x = PILLAR_X0 + 0.03 + i * 0.052, w = 0.015 + 0.03 * hash(i, 71);
+    fadeUp(b, pillar, x - w * 0.5, 3 - 0.7 - 1.3 * hash(i, 72), x + w, 3.3, K, 0, 0.5 * hash(i, 73) + 0.15);
+  }
+  fadeUp(b, wall, WALL_X0, 0, 7, 0.5, K, 0.85, 0);
+  fadeUp(b, pillar, PILLAR_X0, 0, WALL_X0, 0.9, K, 0.9, 0);
+  /* The low wall under the cage loses the light toward the menu. */
+  fadeAcross(b, onWall(0, 0, CAGE_Z + 0.104), -6.5, 0, PILLAR_X0, CAGE_WALL_H, K, 1, 0.35);
+  b.color(K, 1);
+  rect(b, onWall(0, 0, CAGE_Z + 0.104), -14, 0, -6.5, CAGE_WALL_H);
+  /* The corner behind the pillar. */
+  fadeAcross(b, wall, WALL_X0, 0, WALL_X0 + 0.3, WALL_H, K, 0.55, 0);
+  /* The far end of the wall falls off into the dark. */
+  fadeAcross(b, wall, 1.5, 0, 3.1, WALL_H, K, 0, 0.7);
+  b.color(K, 0.7);
+  rect(b, wall, 3.1, 0, 7, WALL_H);
+
+  /* Court: the foot of the wall, the plinth's own shade, and a falling light toward the menu. */
+  fadeUp(b, ground, CAGE_X0, 2.1, 7, 3, K, 0, 0.75);
+  const ring = 1.95, sides = 32;
+  for (let i = 0; i < sides; i++) {
+    const a0 = (i / sides) * Math.PI * 2, a1 = ((i + 1) / sides) * Math.PI * 2;
+    const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+    const p = ground(c0 * STAGE_R, s0 * STAGE_R), q = ground(c1 * STAGE_R, s1 * STAGE_R);
+    const r = ground(c1 * ring, s1 * ring), s = ground(c0 * ring, s0 * ring);
+    b.gradQuad(s[0], s[1], s[2], r[0], r[1], r[2], q[0], q[1], q[2], p[0], p[1], p[2], K, K, 0.5, 0.95);
+  }
+  fadeAcross(b, ground, -4.4, -4, -1.5, 3, K, 1, 0);
+  b.color(K, 1);
+  rect(b, ground, -12, -4, -4.4, 3);
+
+  /* Oil, patches, cracks. */
+  spot(b, ground, 1.75, -0.35, 0.42, 0.3, K, 0.55);
+  spot(b, ground, -1.45, 1.35, 0.5, 0.26, K, 0.5);
+  spot(b, ground, 1.35, 1.35, 0.34, 0.2, K, 0.4);
+  b.color(K, 0.6);
+  crack(b, ground, 1.05, -0.5, -0.35, 1.9, 0.028, 3);
+  crack(b, ground, 1.7, -0.72, -1.3, 0.8, 0.018, 4);
+  crack(b, ground, -1.1, 0.5, 2.5, 1.5, 0.026, 8);
+  crack(b, wall, 1.32, 2.14, 1.2, 0.9, 0.02, 21);
+  crack(b, wall, 0.95, 0.92, -1.1, 0.5, 0.016, 23);
+
+  /* Dirt at the foot of the plinth. */
+  const drum = onDrum(STAGE_R + 0.008, 0);
+  for (let i = 0; i < 24; i++) {
+    const x = -1.5 + i * 0.125;
+    fadeUp(b, drum, x, 0, x + 0.125, 0.06, K, 0.7, 0);
+  }
+  return b.build({ alpha: true });
 }
 
 /* ------------------------------------------------------------------ */
 /* Far scenery: unlit silhouettes that haze with distance               */
 /* ------------------------------------------------------------------ */
 
-/** Small repeatable hash in 0..1. */
-function hash(a: number, b: number): number {
-  const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
-  return s - Math.floor(s);
-}
-
 /**
- * `dark` is the skyline itself; `lit` is what shines in it (windows, and the bulb of the
- * wall lamp): unlit colours well above white, so they bloom on high quality.
+ * `dark` is what stands beyond the cage; `lit` is what shines (windows, and the glass of the
+ * floodlight): unlit colours above white, so they bloom on high quality.
  */
 function buildSilhouettes(): { dark: THREE.BufferGeometry; lit: THREE.BufferGeometry } {
   const b = new MeshBuilder();
   const lit = new MeshBuilder();
-  lit.color(WINDOW_LIT, 1, WINDOW_GAIN);
   /** Vertical rectangle facing +Z, shaded from the bottom colour to the top colour. */
   const card = (x0: number, x1: number, y0: number, y1: number, z: number, bottom: number, top: number): void => {
     b.gradQuad(x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z, bottom, top);
   };
-  /** Triangle in a plane of constant z, facing +Z whatever order the corners come in. */
-  const tri = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number, z: number, into: MeshBuilder = b): void => {
+  const tri = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number, z: number): void => {
     const cross = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-    if (cross >= 0) into.tri(ax, ay, z, bx, by, z, cx, cy, z);
-    else into.tri(ax, ay, z, cx, cy, z, bx, by, z);
+    if (cross >= 0) b.tri(ax, ay, z, bx, by, z, cx, cy, z);
+    else b.tri(ax, ay, z, cx, cy, z, bx, by, z);
   };
 
-  /* Far row: blocks of flats and a mosque. */
-  const zFar = -58;
-  const flats: readonly (readonly [number, number, number])[] = [
-    [-20, 10, 9],
-    [-46, 13, 11.5],
-    [-62, 11, 8],
-    [-80, 14, 10],
-  ];
-  flats.forEach(([cx, w, h], n) => {
-    card(cx - w / 2, cx + w / 2, 0, h, zFar, 0x86597c, 0x5d4170);
-    b.color(0x5d4170);
-    b.quad(cx - w * 0.3, h, zFar, cx - w * 0.1, h, zFar, cx - w * 0.1, h + 1.1, zFar, cx - w * 0.3, h + 1.1, zFar);
-    for (let row = 0; row * 2.5 + 3.4 < h; row++) {
-      for (let col = 0; col * 1.7 + 1.9 < w; col++) {
-        if (hash(n * 7 + col, row) > 0.42) continue;
-        const x = cx - w / 2 + 1.0 + col * 1.7;
-        const y = 1.7 + row * 2.5;
-        lit.quad(x, y, zFar + 0.3, x + 0.8, y, zFar + 0.3, x + 0.8, y + 1.1, zFar + 0.3, x, y + 1.1, zFar + 0.3);
+  /* The block of flats behind the cage: open corridors, doors, washing on poles. */
+  const z = -30, x1 = -13.1, x0 = -74, storey = 2.9, storeys = 6;
+  card(x0, x1, 0, storey * storeys, z, 0x2a2434, 0x322a3e);
+  card(x1 - 2.6, x1, 0, storey * storeys + 1.4, z + 0.3, 0x241f2e, 0x2b2436); // stairwell
+  const washing = [0x5a5168, 0x46526a, 0x664758, 0x625d5c];
+  for (let f = 0; f < storeys; f++) {
+    const y = f * storey;
+    b.color(0x1b1724);
+    b.quad(x0, y + 1.15, z + 0.1, x1 - 2.6, y + 1.15, z + 0.1, x1 - 2.6, y + 2.55, z + 0.1, x0, y + 2.55, z + 0.1);
+    for (let x = x1 - 4.4, i = 0; x > x0; x -= 3.1, i++) {
+      b.color(0x322a3e);
+      b.quad(x - 0.16, y + 1.1, z + 0.2, x + 0.16, y + 1.1, z + 0.2, x + 0.16, y + 2.6, z + 0.2, x - 0.16, y + 2.6, z + 0.2);
+      const r = hash(i, f + 3);
+      if (r < 0.16) {
+        // Few are at home with the light on: this side has to stay quiet under the menu.
+        lit.color(WINDOW_LIT, 1, WINDOW_GAIN * (0.3 + 0.3 * hash(i, f)));
+        lit.quad(x + 1.0, y + 1.15, z + 0.15, x + 1.75, y + 1.15, z + 0.15, x + 1.75, y + 2.3, z + 0.15, x + 1.0, y + 2.3, z + 0.15);
+      } else if (r > 0.45 && f > 0) {
+        b.color(0x1b1724);
+        b.box(x + 1.5, y + 1.0, z + 0.9, 1.9, 0.05, 0.05);
+        for (let k = 0; k < 4; k++) {
+          if (hash(i * 5 + k, f) < 0.25) continue;
+          b.color(washing[(i + k + f) % washing.length]);
+          const wx = x + 0.72 + k * 0.45, len = 0.45 + 0.35 * hash(k, i + f);
+          b.quad(wx, y + 1.0 - len, z + 0.95, wx + 0.36, y + 1.0 - len, z + 0.95, wx + 0.36, y + 1.0, z + 0.95, wx, y + 1.0, z + 0.95);
+        }
       }
     }
-  });
-  // Mosque: hall, dome, minaret.
-  const mx = -32.5;
-  card(mx - 4.5, mx + 4.5, 0, 4.4, zFar, 0x8a5c7e, 0x664678);
-  b.color(0x664678);
-  const domeR = 2.7;
-  for (let i = 0; i < 10; i++) {
-    const a0 = (i / 10) * Math.PI;
-    const a1 = ((i + 1) / 10) * Math.PI;
-    // A pointed dome: taller than it is wide near the top.
-    const px = (a: number): number => mx + Math.cos(a) * domeR;
-    const py = (a: number): number => 4.4 + Math.pow(Math.sin(a), 0.75) * domeR * 1.18;
-    tri(mx, 4.4, px(a0), py(a0), px(a1), py(a1), zFar);
-  }
-  tri(mx - 0.16, 4.4 + domeR * 1.15, mx + 0.16, 4.4 + domeR * 1.15, mx, 4.4 + domeR * 1.15 + 1.1, zFar);
-  card(mx + 6.2, mx + 7.3, 0, 10.2, zFar, 0x8a5c7e, 0x664678);
-  b.color(0x664678);
-  b.quad(mx + 5.95, 8.3, zFar, mx + 7.55, 8.3, zFar, mx + 7.55, 8.7, zFar, mx + 5.95, 8.7, zFar);
-  tri(mx + 6.2, 10.2, mx + 7.3, 10.2, mx + 6.75, 12, zFar);
-  for (let i = -1; i <= 1; i++) {
-    const x = mx + i * 2.6;
-    lit.quad(x - 0.45, 1.2, zFar + 0.3, x + 0.45, 1.2, zFar + 0.3, x + 0.45, 2.6, zFar + 0.3, x - 0.45, 2.6, zFar + 0.3);
-    tri(x - 0.45, 2.6, x + 0.45, 2.6, x, 3.15, zFar + 0.3, lit);
   }
 
-  /* Near row: kampung houses and coconut palms. */
-  const zNear = -32;
-  const houses: readonly (readonly [number, number, number, number])[] = [
-    [-12.5, 6.5, 3.0, 2.0],
-    [-22.5, 7.5, 3.3, 2.3],
-    [-33, 6, 2.8, 1.9],
-    [-43, 8, 3.5, 2.4],
-  ];
-  houses.forEach(([cx, w, h, roof], n) => {
-    card(cx - w / 2, cx + w / 2, 0, h, zNear, 0x6e486a, 0x523761);
-    b.color(0x3f2b52);
-    tri(cx - w / 2 - 0.7, h, cx + w / 2 + 0.7, h, cx, h + roof, zNear);
-    for (let i = 0; i < 3; i++) {
-      if (hash(n, i) > 0.72) continue;
-      const x = cx - w / 2 + 0.9 + i * ((w - 2.9) / 2);
-      lit.quad(x, 1.1, zNear + 0.2, x + 1.1, 1.1, zNear + 0.2, x + 1.1, 2.25, zNear + 0.2, x, 2.25, zNear + 0.2);
-    }
-  });
-  const palm = (x: number, z: number, h: number, lean: number): void => {
-    const trunk = 0x3b2a4e;
-    b.gradQuad(x - 0.17, 0, z, x + 0.17, 0, z, x + lean + 0.11, h, z, x + lean - 0.11, h, z, 0x5a3d60, trunk);
-    b.color(trunk);
-    const cx = x + lean, cy = h;
+  /* Between the flats and the pillar: the last of the light, a minaret, palms. */
+  const far = -58, mx = -21.4;
+  card(mx - 0.5, mx + 0.5, 0, 9.4, far, 0x6d4560, 0x4d3350);
+  b.color(0x4d3350);
+  b.quad(mx - 0.8, 7.4, far + 0.1, mx + 0.8, 7.4, far + 0.1, mx + 0.8, 7.8, far + 0.1, mx - 0.8, 7.8, far + 0.1);
+  for (let i = 0; i < 8; i++) {
+    const a0 = (i / 8) * Math.PI, a1 = ((i + 1) / 8) * Math.PI;
+    const at = (a: number): [number, number] => [mx + Math.cos(a) * 0.62, 9.4 + Math.pow(Math.sin(a), 0.75) * 0.95];
+    tri(mx, 9.4, ...at(a0), ...at(a1), far);
+  }
+  tri(mx - 0.05, 10.2, mx + 0.05, 10.2, mx, 11.2, far);
+  card(-30, -12, 0, 3.2, far + 0.5, 0x6d4560, 0x573a57);
+  const palm = (x: number, zp: number, h: number, lean: number): void => {
+    const ink = 0x2b2136;
+    b.gradQuad(x - 0.15, 0, zp, x + 0.15, 0, zp, x + lean + 0.1, h, zp, x + lean - 0.1, h, zp, ink, ink);
+    b.color(ink);
+    const cx = x + lean;
     for (let i = 0; i < 9; i++) {
       const a = -0.35 + (i / 8) * (Math.PI + 0.7);
-      const len = 2.3 + 0.5 * hash(x, i);
+      const len = 2.0 + 0.5 * hash(x, i);
       const droop = 0.55 + 0.9 * (1 - Math.abs(Math.sin(a)));
-      const tx = cx + Math.cos(a) * len;
-      const ty = cy + Math.sin(a) * len * 0.8 - droop;
-      const nx = -Math.sin(a) * 0.3, ny = Math.cos(a) * 0.3;
-      tri(cx + nx, cy + ny + 0.1, cx - nx, cy - ny + 0.1, tx, ty, z);
+      const nx = -Math.sin(a) * 0.24, ny = Math.cos(a) * 0.24;
+      tri(cx + nx, h + ny + 0.1, cx - nx, h - ny + 0.1, cx + Math.cos(a) * len, h + Math.sin(a) * len * 0.8 - droop, zp);
     }
   };
-  palm(-9.3, -27, 6.4, 0.5);
-  palm(-17, -30, 7.1, -0.6);
-  palm(-18.6, -29, 5.6, 0.4);
-  palm(-27.5, -28, 6.8, 0.7);
-  palm(-37.5, -30, 7.2, -0.5);
-  palm(-39.4, -31, 5.9, 0.6);
+  palm(-13.3, -34, 5.4, 0.5);
 
   /* Hills on the horizon: far enough to be pure haze, they give the sky an edge to end on. */
   const zh = -125;
   const hill = (x: number): number => 5 + 3.4 * Math.sin(x * 0.031 + 1.3) + 2 * Math.sin(x * 0.071 + 0.4);
   for (let x = -230; x < 130; x += 10) {
     const h0 = hill(x), h1 = hill(x + 10);
-    b.color(0xb8788c);
-    // Flat-topped column plus a wedge, so the ridge line is continuous.
-    b.gradQuad(x, -2, zh, x + 10, -2, zh, x + 10, Math.min(h0, h1), zh, x, Math.min(h0, h1), zh, 0xe3a58c, 0xb8788c);
+    b.color(0xa06a80);
+    b.gradQuad(x, -2, zh, x + 10, -2, zh, x + 10, Math.min(h0, h1), zh, x, Math.min(h0, h1), zh, 0xc98a80, 0xa06a80);
     if (h1 > h0) b.tri(x, h0, zh, x + 10, h0, zh, x + 10, h1, zh);
     else b.tri(x, h1, zh, x + 10, h1, zh, x, h0, zh);
   }
 
-  /* The bulb of the wall lamp. */
-  lit.color(0xfff0b8, 1, EMISSIVE_GLOW);
-  lit.box(LAMP_X, LAMP_Y - 0.02, LAMP_Z, 0.1, 0.1, 0.1);
+  /* The glass of the floodlight. */
+  lit.color(0xfff0cf, 1, EMISSIVE_GLOW);
+  lit.transform(lampMatrix());
+  lit.box(0, 0, 0.052, 0.4, 0.24, 0.016);
+  lit.transform(null);
 
   return { dark: b.build(), lit: lit.build() };
 }
 
 /* ------------------------------------------------------------------ */
-/* Additive glows: lamp light, the ring of light at the stage            */
+/* Additive glows: what the floodlight does to the air and the wall     */
 /* ------------------------------------------------------------------ */
 
 function buildGlow(): THREE.BufferGeometry {
   const b = new MeshBuilder();
-
-  // Pool of lamp light on the ground, and the cone of light above it.
-  b.color(0xffb45e).disc(LAMP_X, 0.03, LAMP_Z + 0.25, 2.5, 20, 0.34, 0);
-  b.color(0xffc67a).gradientTube(LAMP_X, LAMP_Z, 0.05, 1.05, 0, LAMP_Y, 0.14, 0.14, 12);
-
-  // Soft ring of light on the court around the turntable.
-  const sides = 32;
-  for (let j = 0; j < sides; j++) {
-    const a0 = (j / sides) * Math.PI * 2;
-    const a1 = ((j + 1) / sides) * Math.PI * 2;
-    const c0 = Math.cos(a0), s0 = Math.sin(a0);
-    const c1 = Math.cos(a1), s1 = Math.sin(a1);
-    const r0 = STAGE_R + 0.03, r1 = 2.05, y = 0.03;
-    b.gradQuad(
-      c0 * r0, y, s0 * r0,
-      c1 * r0, y, s1 * r0,
-      c1 * r1, y, s1 * r1,
-      c0 * r1, y, s0 * r1,
-      0xffd9a0, 0xffd9a0, 0.34, 0,
-    );
-  }
+  const warm = 0xffcf96;
+  const wall = onWall(0, 0, WALL_Z + 0.03);
+  // Raking light: hottest next to the lamp, and a broad pool behind the head.
+  spot(b, wall, -1.75, 2.75, 1.1, 0.9, warm, 0.16, 24);
+  spot(b, wall, 0.05, 1.75, 1.35, 1.15, warm, 0.16, 24);
+  // The pool on the court.
+  spot(b, onGround(0, 0, 0.03), 0.2, 0.0, 2.3, 1.9, warm, 0.16, 28);
   return b.build({ alpha: true });
 }
 
@@ -533,15 +677,19 @@ function buildGlow(): THREE.BufferGeometry {
 /* The scene                                                           */
 /* ------------------------------------------------------------------ */
 
+const _toCourt = new THREE.Vector3();
+
 /** Everything enter() creates, so exit() can free it. */
 interface Live {
   stage: THREE.Group;
   turntable: THREE.Group;
-  goal: THREE.Group;
+  coat: THREE.Mesh;
+  letters: THREE.Mesh;
   rig: CharacterRig;
   ball: BallRig;
   lights: LightRig;
   fill: THREE.DirectionalLight;
+  flood: THREE.DirectionalLight;
   owned: THREE.BufferGeometry[];
 }
 
@@ -584,15 +732,19 @@ export function buildShowcaseScene(ctx: GameContext): ShowcaseScene {
     L.rig.dispose();
     L.ball.dispose();
     for (const geo of L.owned) geo.dispose();
-    // The goal's geometries are its own; its materials are shared.
-    L.goal.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.isMesh) mesh.geometry.dispose();
-    });
     L.stage.removeFromParent();
     L.lights.dispose();
     L.fill.removeFromParent();
     L.fill.dispose();
+    L.flood.removeFromParent();
+    L.flood.dispose();
+  }
+
+  /** The wall belongs to the crew: repaint it in the colour of the shirt. */
+  function repaint(look: CharacterLook, coat: THREE.Mesh, letters: THREE.Mesh): void {
+    const paint = crewPaint(look);
+    coat.material = mat(paint.coat, { surface: 'concrete' });
+    letters.material = mat(paint.letters, { surface: 'concrete' });
   }
 
   function enter(params: ShowcaseParams): void {
@@ -601,7 +753,7 @@ export function buildShowcaseScene(ctx: GameContext): ShowcaseScene {
     // Sky, haze, image-based light and the sun are the shared ones, in the evening preset.
     // The sun stays where the preset puts it (low, from the front right of the stage), so
     // the sky, the light shafts and the shadows on the court all agree.
-    setupSky(scene, 'evening', 20, 95);
+    setupSky(scene, 'evening', 30, 150);
     const lights = addLights(scene, { preset: 'evening', shadowRadius: 6 });
     lights.setFocus(0, -0.5);
     // One cool fill from the other side, without shadows. The evening key is strongly
@@ -611,6 +763,12 @@ export function buildShowcaseScene(ctx: GameContext): ShowcaseScene {
     fill.position.set(-6, 5, 8);
     fill.castShadow = false;
     scene.add(fill);
+    // The floodlight on the pillar, from behind the character's shoulder: a hard edge of
+    // light down one side of the figure. It faces away from the wall, so it cannot wash it out.
+    const flood = new THREE.DirectionalLight(0xfff1d8, 2.8);
+    flood.position.set(-4.5, 4, -7);
+    flood.castShadow = false;
+    scene.add(flood);
 
     const stage = new THREE.Group();
     stage.name = 'showcase-stage';
@@ -630,8 +788,18 @@ export function buildShowcaseScene(ctx: GameContext): ShowcaseScene {
     for (const piece of buildSurfaces()) {
       const mesh = addMesh(piece.geometry, piece.material);
       mesh.name = piece.name;
+      mesh.castShadow = piece.casts;
       mesh.receiveShadow = true;
     }
+
+    const crew = buildCrewPaint();
+    const coat = addMesh(crew.coat, SET_MAT);
+    coat.name = 'crew-coat';
+    coat.receiveShadow = true;
+    const letters = addMesh(crew.letters, SET_MAT);
+    letters.name = 'crew-letters';
+    letters.receiveShadow = true;
+    repaint(params.look, coat, letters);
 
     const set = buildSet();
     const painted = addMesh(set.painted, SET_MAT);
@@ -642,32 +810,29 @@ export function buildShowcaseScene(ctx: GameContext): ShowcaseScene {
     props.castShadow = true;
     props.receiveShadow = true;
 
-    const net = addMesh(buildFenceNet(), netMaterial(0x4f4a5e));
-    net.name = 'fence-net';
+    const net = addMesh(buildCageNet(), netMaterial(0x34323f));
+    net.name = 'cage-net';
     net.renderOrder = 1;
+
+    const grime = addMesh(buildGrime(), BLOB_MAT);
+    grime.name = 'grime';
 
     const glow = addMesh(buildGlow(), GLOW_MAT);
     glow.name = 'glow';
     glow.renderOrder = 2;
 
-    const lamp = new THREE.Sprite(glowSpriteMaterial(0xffd089, 1.6));
-    lamp.position.set(LAMP_X, LAMP_Y - 0.04, LAMP_Z + 0.02);
-    lamp.scale.setScalar(1.7);
-    lamp.renderOrder = 3;
-    stage.add(lamp);
-
-    // A small street goal with its back to the fence, mouth toward the camera.
-    const goal = createGoalGroup(2.4, 1.6, 0.9, PALETTE.white);
-    goal.position.set(-3.9, 0, -1.75);
-    goal.rotation.y = -Math.PI / 2;
-    stage.add(goal);
+    const flare = new THREE.Sprite(glowSpriteMaterial(0xffdcae, 1.4));
+    flare.position.copy(LAMP).addScaledVector(_toCourt.subVectors(LAMP_AIM, LAMP).normalize(), 0.12);
+    flare.scale.setScalar(1.5);
+    flare.renderOrder = 3;
+    stage.add(flare);
 
     const turntable = new THREE.Group();
     turntable.name = 'turntable';
     stage.add(turntable);
-    const plinth = addMesh(buildTurntable(), SET_MAT, turntable);
-    plinth.castShadow = true;
-    plinth.receiveShadow = true;
+    const lid = addMesh(buildLid(), SET_MAT, turntable);
+    lid.name = 'lid';
+    lid.receiveShadow = true;
 
     const rig = createCharacterRig(params.look, engine);
     rig.root.position.set(0, STAGE_H, 0);
@@ -686,7 +851,7 @@ export function buildShowcaseScene(ctx: GameContext): ShowcaseScene {
     ballBlob.renderOrder = 1;
     turntable.add(ballBlob);
 
-    live = { stage, turntable, goal, rig, ball, lights, fill, owned };
+    live = { stage, turntable, coat, letters, rig, ball, lights, fill, flood, owned };
 
     yaw = FRONT_YAW;
     hold = 3;
@@ -735,6 +900,7 @@ export function buildShowcaseScene(ctx: GameContext): ShowcaseScene {
   function setLook(look: CharacterLook): void {
     if (!live) return;
     live.rig.setLook(look);
+    repaint(look, live.coat, live.letters);
     hold = HOLD_AFTER_LOOK;
     // Do not start a trick right after a change: let the player look at it.
     if (flourishIn < 5) flourishIn = 5;

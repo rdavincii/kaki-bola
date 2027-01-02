@@ -144,8 +144,7 @@ function awardBlock(shell: Shell, award: XpAward, steps: Step[]): HTMLElement {
 
   if (award.levelAfter > award.levelBefore) {
     const up = el('div', 'kb-levelup kb-reveal');
-    const burst = el('div', 'kb-levelup__burst');
-    burst.appendChild(el('span', 'kb-levelup__num', String(award.levelAfter)));
+    const num = el('span', 'kb-levelup__num', String(award.levelAfter));
     const words = el('div', 'kb-levelup__words');
     words.appendChild(el('div', 'kb-levelup__title', 'Level up!'));
     words.appendChild(
@@ -157,7 +156,7 @@ function awardBlock(shell: Shell, award: XpAward, steps: Step[]): HTMLElement {
           : `You reached level ${award.levelAfter}.`,
       ),
     );
-    up.append(burst, words);
+    up.append(num, words);
     box.appendChild(up);
     steps.push({ el: up, onReveal: () => shell.sfx('levelup') });
   }
@@ -166,13 +165,15 @@ function awardBlock(shell: Shell, award: XpAward, steps: Step[]): HTMLElement {
 
 /** A modal whose first tap, while numbers are counting, jumps to the end. */
 function resultShell(extraClass: string): { root: HTMLElement; sheet: HTMLElement; head: HTMLElement; body: HTMLElement; foot: HTMLElement } {
-  const root = el('div', 'kb-modal kb-scrim kb-center');
-  const sheet = el('div', `kb-sheet kb-result ${extraClass}`);
-  sheet.appendChild(el('div', 'kb-awning'));
+  const root = el('div', 'kb-modal kb-wall');
+  const sheet = el('div', `kb-result ${extraClass}`);
   const head = el('div', 'kb-result__head');
+  // The paper stays put while the text on it scrolls.
+  const poster = el('div', 'kb-poster kb-result__poster');
   const body = el('div', 'kb-scroll kb-result__body');
+  poster.appendChild(body);
   const foot = el('div', 'kb-result__foot');
-  sheet.append(head, body, foot);
+  sheet.append(head, poster, foot);
   root.appendChild(sheet);
   return { root, sheet, head, body, foot };
 }

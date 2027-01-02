@@ -325,7 +325,7 @@ boot().catch((err) => {
   if (ui) {
     const box = document.createElement('pre');
     box.style.cssText =
-      'position:absolute;inset:0;margin:0;padding:24px;color:#fff4dc;background:#1b1a2e;font:14px/1.5 monospace;white-space:pre-wrap;overflow:auto';
+      'position:absolute;inset:0;margin:0;padding:24px;color:#f6f4ee;background:#17181c;font:14px/1.5 monospace;white-space:pre-wrap;overflow:auto';
     box.textContent = `Kaki Bola could not start.\n\n${err instanceof Error ? (err.stack ?? err.message) : String(err)}`;
     ui.appendChild(box);
   }

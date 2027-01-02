@@ -1,6 +1,9 @@
 /*
  * KAKI BOLA UI — touch controls.
  *
+ * Round, because a thumb steers them: everything else in the interface is cut square. Lettered with
+ * the stencil, which is narrow, so the words are large enough to read while you run.
+ *
  * Sizes follow the short side of the screen:
  *   --stick-r  joystick radius     360px tall -> 50px     412 -> 58px     1080 -> 84px (capped)
  *   --B        main button         360 -> 74px            412 -> 84px     1080 -> 116px (capped)
@@ -12,7 +15,7 @@
   --stick-r: clamp(44px, 14vmin, 84px);
   --B: clamp(67px, 20.5vmin, 116px);
   --S: calc(var(--B) * 0.75);
-  --glass: rgba(27, 26, 46, 0.5);
+  --glass: rgba(23, 24, 28, 0.56);
 }
 .kb-controls[data-mode='none'] {
   visibility: hidden;
@@ -48,14 +51,14 @@
   width: calc(var(--stick-r) * 2);
   height: calc(var(--stick-r) * 2);
   background: var(--glass);
-  border: var(--line) solid rgba(255, 244, 220, 0.85);
+  border: var(--line) solid rgba(246, 244, 238, 0.85);
   border-radius: 50%;
   pointer-events: none;
 }
 .kb-stick-ghost__knob {
   width: 45%;
   height: 45%;
-  background: rgba(255, 244, 220, 0.75);
+  background: rgba(246, 244, 238, 0.75);
   border: var(--line) solid var(--ink);
   border-radius: 50%;
 }
@@ -89,7 +92,6 @@
   background: var(--kunyit);
   border: var(--line) solid var(--ink);
   border-radius: 50%;
-  box-shadow: 0 var(--drop) 0 rgba(27, 26, 46, 0.6);
   will-change: transform;
 }
 
@@ -123,7 +125,7 @@
   height: var(--S);
   color: var(--cream);
   background: var(--glass);
-  border: var(--line) solid rgba(255, 244, 220, 0.85);
+  border: var(--line) solid rgba(246, 244, 238, 0.85);
   border-radius: 50%;
   pointer-events: auto;
   touch-action: none;
@@ -142,14 +144,11 @@
 }
 .kb-pbtn__label {
   max-width: 92%;
-  font-family: var(--display);
-  font-size: clamp(10px, calc(var(--B) * 0.155), 18px);
-  line-height: 1.05;
+  font: 700 clamp(14px, calc(var(--B) * 0.225), 27px) / 0.95 var(--display);
   text-align: center;
-  text-shadow: 0 1px 2px rgba(27, 26, 46, 0.9);
 }
 .kb-pbtn.is-long .kb-pbtn__label {
-  font-size: clamp(9px, calc(var(--B) * 0.118), 14px);
+  font-size: clamp(11px, calc(var(--B) * 0.165), 20px);
 }
 
 .kb-pbtn--sprint {
@@ -159,7 +158,7 @@
   height: var(--B);
 }
 .kb-pbtn--sprint .kb-pbtn__label {
-  font-size: clamp(12px, calc(var(--B) * 0.18), 21px);
+  font-size: clamp(18px, calc(var(--B) * 0.28), 33px);
 }
 .kb-pbtn--pass {
   right: calc(var(--B) * 1.085);
@@ -177,7 +176,7 @@
 }
 /* OVERHEAD on the small button. */
 .kb-pbtn--shoot.is-long .kb-pbtn__label {
-  font-size: clamp(8px, calc(var(--B) * 0.1), 12px);
+  font-size: clamp(11px, calc(var(--B) * 0.155), 18px);
 }
 .kb-controls[data-mode='minigame'] .kb-pbtn--shoot {
   right: 0;
@@ -193,15 +192,11 @@
   color: var(--ink);
   background: var(--kunyit);
   border-color: var(--ink);
-  box-shadow: 0 var(--drop) 0 var(--ink);
 }
 .kb-pbtn--interact .kb-ico {
   display: block;
   width: 36%;
   height: 36%;
-}
-.kb-pbtn--interact .kb-pbtn__label {
-  text-shadow: none;
 }
 
 /* The skill stick: four arrows on the rim, and the label is the knob. */
@@ -213,14 +208,14 @@
   width: 66%;
   height: 66%;
   max-width: none;
-  background: rgba(255, 244, 220, 0.16);
+  background: rgba(246, 244, 238, 0.16);
   border-radius: 50%;
   will-change: transform;
 }
 .kb-pbtn--skill.is-plain .kb-pbtn__label {
   width: auto;
   height: auto;
-  font-size: clamp(10px, calc(var(--B) * 0.138), 16px);
+  font-size: clamp(14px, calc(var(--B) * 0.21), 24px);
   background: none;
 }
 .kb-pbtn--skill.is-down:not(.is-plain) {
@@ -241,15 +236,11 @@
 .kb-pbtn--skill.is-down:not(.is-plain) .kb-pbtn__label {
   color: var(--ink);
   background: var(--kunyit);
-  text-shadow: none;
 }
 :is(.kb-pbtn--pass, .kb-pbtn--shoot, .kb-pbtn--sprint).is-lit {
   color: var(--ink);
   background: var(--kunyit);
   border-color: var(--cream);
-}
-:is(.kb-pbtn--pass, .kb-pbtn--shoot, .kb-pbtn--sprint).is-lit .kb-pbtn__label {
-  text-shadow: none;
 }
 .kb-arrow {
   position: absolute;
@@ -291,14 +282,11 @@
   align-items: center;
   gap: 0.3em;
   padding: 0 0.5em;
-  font-size: clamp(10px, calc(var(--B) * 0.135), 15px);
-  font-weight: 700;
-  line-height: 1.3;
+  font: 700 clamp(13px, calc(var(--B) * 0.185), 21px) / 1.25 var(--display);
   white-space: nowrap;
   color: var(--cream);
   background: var(--ink);
-  border: var(--line) solid rgba(255, 244, 220, 0.85);
-  border-radius: 999px;
+  clip-path: var(--plate-s);
   transform: translate(-50%, -30%);
   pointer-events: none;
 }
@@ -315,8 +303,6 @@
 .kb-up.is-lit {
   color: var(--ink);
   background: var(--kunyit);
-  border-color: var(--cream);
-  box-shadow: 0 0 0 calc(var(--line) * 0.6) var(--ink);
 }
 .kb-up.is-lit .kb-up__arrow {
   animation: kb-up 0.5s ease-in-out infinite alternate;
@@ -336,21 +322,17 @@
   right: 0;
   bottom: calc(100% + var(--u) * 0.5);
   display: none;
-  padding: calc(var(--u) * 0.2) calc(var(--u) * 0.7);
-  font-size: var(--f-s);
-  font-weight: 700;
-  line-height: 1.25;
+  padding: calc(var(--u) * 0.3) calc(var(--u) * 0.8);
+  font: 700 var(--d-m) / 1 var(--display);
   white-space: nowrap;
   color: var(--ink);
   background: var(--kunyit);
-  border: var(--line) solid var(--ink);
-  border-radius: calc(var(--u) * 0.5);
+  clip-path: var(--plate-s);
   pointer-events: none;
 }
 .kb-note.is-no {
   color: var(--cream);
   background: var(--ink);
-  border-color: var(--cream);
 }
 .kb-controls[data-mode='match'] .kb-note.is-on {
   display: block;
@@ -358,14 +340,15 @@
 
 /* Held. */
 .kb-pbtn.is-down {
-  background: rgba(47, 168, 102, 0.85);
+  color: var(--on-held);
+  background: var(--held);
   transform: scale(0.94);
 }
 .kb-pbtn--interact.is-down {
+  color: var(--ink);
   background: var(--kunyit);
-  box-shadow: 0 0 0 var(--ink);
   filter: brightness(0.86);
-  transform: translateY(var(--drop)) scale(0.96);
+  transform: scale(0.94);
 }
 /* Unavailable. */
 .kb-pbtn.is-off {
@@ -389,7 +372,7 @@
   content: '';
   position: absolute;
   inset: 0;
-  background: conic-gradient(rgba(27, 26, 46, 0.72) calc(var(--cd, 0) * 1turn), transparent 0);
+  background: conic-gradient(rgba(23, 24, 28, 0.72) calc(var(--cd, 0) * 1turn), transparent 0);
   border-radius: 50%;
   opacity: 0;
   pointer-events: none;
@@ -422,22 +405,26 @@
   }
 }
 
-/* The interact prompt: a tag that points at the Action button. */
+/* The interact prompt: a strip of tape beside the Action button, cut to a point at it. */
 .kb-prompt {
   position: absolute;
-  right: calc(var(--B) * 1.9);
+  right: calc(var(--B) * 1.84);
   bottom: calc(var(--B) * 1.25);
   display: none;
   max-width: min(46vw, 22em);
-  padding: calc(var(--u) * 0.4) calc(var(--u) * 0.85);
-  font-size: var(--f-m);
-  font-weight: 700;
-  line-height: 1.2;
+  padding: calc(var(--u) * 0.5) calc(var(--u) * 1.5) calc(var(--u) * 0.5) calc(var(--u) * 0.9);
+  font: 700 var(--d-m) / 1 var(--display);
   white-space: nowrap;
   color: var(--cream);
   background: var(--ink);
-  border: var(--line) solid var(--cream);
-  border-radius: calc(var(--u) * 0.55);
+  clip-path: polygon(
+    var(--cut-s) 0,
+    calc(100% - var(--u) * 0.8) 0,
+    100% 50%,
+    calc(100% - var(--u) * 0.8) 100%,
+    0 100%,
+    0 var(--cut-s)
+  );
   transform: translateY(50%);
   pointer-events: none;
 }
@@ -448,16 +435,4 @@
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.kb-prompt::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  right: calc(var(--u) * -0.38 - var(--line));
-  width: calc(var(--u) * 0.7);
-  height: calc(var(--u) * 0.7);
-  background: var(--ink);
-  border-top: var(--line) solid var(--cream);
-  border-right: var(--line) solid var(--cream);
-  transform: translateY(-50%) rotate(45deg);
 }

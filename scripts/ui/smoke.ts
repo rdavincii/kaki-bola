@@ -39,6 +39,9 @@ class FakeNode {
     setProperty(k: string, v: string) {
       this[k] = v;
     },
+    removeProperty(k: string) {
+      delete this[k];
+    },
   };
   dataset: Record<string, string> = {};
   attrs = new Map<string, string>();
@@ -838,11 +841,32 @@ async function run(): Promise<void> {
   check('card resolves once', card.count === 1 && ui.isBlocking() === false);
   const b1 = watch(ui.banner('GOAL!', 'Amir', 0.4));
   check('banner never blocks', ui.isBlocking() === false && byClass('kb-banner')[0].classList.contains('is-on'));
+  check('a goal gets its own banner', byClass('kb-banner')[0].classList.contains('is-goal'));
   const b2 = ui.banner('GOAL!', undefined, 0.4);
   await settle();
   check('a new banner resolves the old one', b1.count === 1);
   await b2;
   check('banner resolves when it has gone', !byClass('kb-banner')[0].classList.contains('is-on'));
+
+  const b3 = ui.banner('Goal', 'Jet · 2 - 1', 0.1);
+  check('the score in a banner is set apart', byClass('kb-banner__score').length === 1 && byClass('kb-banner__score')[0].textContent === '2 - 1');
+  check('only GOAL! gets the goal banner', !byClass('kb-banner')[0].classList.contains('is-goal'));
+  await b3;
+
+  /* the interface wears the player's kit */
+  const paint = byClass('kb')[0].style;
+  const kit = state.profile.kitColor;
+  const wear = (color: number): void => {
+    state.profile.kitColor = color;
+    events.emit('state:changed', {});
+  };
+  wear(0x2fa866);
+  check('kit colour paints the interface', paint['--crew'] === '#2fa866' && paint['--pick'] === undefined);
+  wear(0xf5f5f5);
+  check('a white kit picks in ink on paper', paint['--crew'] === '#f5f5f5' && paint['--pick'] === '#17181c');
+  wear(0x26263a);
+  check('a dark kit holds in cream', paint['--pick'] === undefined && paint['--held'] === '#f6f4ee');
+  wear(kit);
 
   /* portrait pauses play */
   portraitMatches = true;

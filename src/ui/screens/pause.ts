@@ -16,9 +16,8 @@ export interface Pause {
 }
 
 export function createPause(shell: Shell): Pause {
-  const root = el('div', 'kb-modal kb-scrim kb-center');
-  const sheet = el('div', 'kb-sheet kb-pause');
-  sheet.appendChild(el('div', 'kb-awning'));
+  const root = el('div', 'kb-modal kb-pausewrap');
+  const sheet = el('div', 'kb-wall kb-pause');
   const title = el('h2', 'kb-h2 kb-pause__title', 'Paused');
   const note = el('p', 'kb-pause__note');
   const guide = el('div', 'kb-pause__guide');

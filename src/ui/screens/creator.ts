@@ -46,6 +46,7 @@ export function showCreator(
   }
 
   function changed(): void {
+    shell.crew(p.kitColor);
     try {
       onChange(snapshot());
     } catch (err) {
@@ -54,8 +55,7 @@ export function showCreator(
   }
 
   const root = el('div', 'kb-modal kb-creator');
-  const panel = el('div', 'kb-sheet kb-creator__panel');
-  panel.appendChild(el('div', 'kb-awning'));
+  const panel = el('div', 'kb-wall kb-creator__panel');
 
   const head = el('div', 'kb-steps');
   const stepBtns = STEPS.map((s) => btn('kb-step', STEP_LABEL[s], () => goTo(s)));

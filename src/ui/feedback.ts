@@ -3,13 +3,17 @@
  * and the screen fade. These run on timers, not on the frame loop, so a fade
  * still finishes when the tab was in the background.
  */
-import { el } from './dom';
+import { clear, el } from './dom';
 import type { ToastKind } from './shell';
 
 const TOAST_MS = 2600;
 const TOAST_LEVEL_MS = 3800;
 const TOAST_EXIT_MS = 220;
 const MAX_TOASTS = 3;
+/** The title a match gives its banner when the user's side scores: it gets the crew's colour. */
+const GOAL = 'GOAL!';
+/** A part of a banner's second line that is a score. Parts are divided by a middle dot. */
+const SCORE = /^\d+ - \d+$/;
 
 interface ToastItem {
   el: HTMLElement;
@@ -85,7 +89,12 @@ export function createFeedback(): Feedback {
     // A new banner replaces the one on screen; the older promise resolves right away.
     endBanner();
     bannerTitle.textContent = title;
-    bannerSub.textContent = sub ?? '';
+    bannerEl.classList.toggle('is-goal', title === GOAL);
+    clear(bannerSub);
+    for (const part of (sub ?? '').split('·')) {
+      const text = part.trim();
+      if (text) bannerSub.appendChild(el('span', SCORE.test(text) ? 'kb-banner__score' : undefined, text));
+    }
     bannerSub.classList.toggle('is-on', !!sub);
     void bannerEl.offsetWidth; // restart the entrance animation
     bannerEl.style.setProperty('--life', `${Math.max(0.4, seconds)}s`);

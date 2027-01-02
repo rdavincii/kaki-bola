@@ -15,6 +15,11 @@
  * windows and fires are emissive geometry that blooms on high quality: the sun stays the
  * only real light. They are switched on for evening and night, and are dark by day.
  *
+ * Each venue has a `...Paint()` function beside it that says whose court it is: lettering, murals,
+ * posters and wear, drawn with the tools in paint.ts. Paint on the floor stays a shade away from
+ * the floor, because the ball and the rings come first; walls, and ground nobody plays on, may
+ * use full colour.
+ *
  * The goals themselves come from ctx.art.createGoal and are placed by view.ts. Each
  * end boundary leaves a gap for the goal mouth with a recess behind it for the net.
  */
@@ -23,6 +28,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { EMISSIVE_GLOW } from '../core/contracts';
 import type { SkyPreset, Surface, VenueId, WaterOptions, WaterRig } from '../core/contracts';
 import { PALETTE, createWater, mat } from '../core/gfx';
+import { PaintFace, textWidth } from './paint';
 import type { PitchDims } from './types';
 
 /* ------------------------------------------------------------------ */
@@ -293,6 +299,70 @@ const flora = (): Flora => ({
   leafDark: lit(PALETTE.leafDark, 'foliage'),
 });
 
+/**
+ * Flat layers on a court floor, in metres above it. The gaps are what keeps paint on paint from
+ * flickering, so a new layer needs a height of its own, and things on the same height must not
+ * overlap. Light pools lie at 0.02, above everything.
+ */
+const FLOOR = {
+  /** Two-tone shapes: a shade away from the floor. */
+  shape: 0.002,
+  /** A second tone on those, and the asphalt patches. */
+  shape2: 0.004,
+  /** Lettering. The goal areas and the centre circle share this height, so letters stay clear of them. */
+  text: 0.006,
+  /** Chips in the floor's own colour: where the paint below has come off. */
+  chips: 0.0075,
+  /** wornPaint(). */
+  worn: 0.009,
+  /** courtLines(). */
+  line: 0.014,
+  /** Chips out of the lines. */
+  lineChips: 0.016,
+} as const;
+
+/** A surface to paint on. The paint goes with the ground: it lies flat, so it casts no shadow. */
+const paintFace = (k: Kit, x: number, y: number, z: number, ry = 0, rx = 0): PaintFace =>
+  new PaintFace((paint, geo) => k.ground.add(paint, geo, 0, 0, 0), x, y, z, ry, rx);
+
+/** The floor at height y: u is pitch x, v is away from the camera (-z). */
+const floorFace = (k: Kit, y = 0): PaintFace => paintFace(k, 0, y, 0, 0, -Math.PI / 2);
+
+/** The side of a wall that faces the pitch, at the far touchline: u is pitch x, v is height. */
+const farFace = (k: Kit, out = 0): PaintFace => paintFace(k, 0, 0, -k.hw + out);
+
+/**
+ * The side of an end wall that faces the pitch, `out` metres beyond the goal line. u runs to the
+ * right for somebody looking at it from the court, so the far half is u > 0 on the left wall
+ * (side -1) and u < 0 on the right one.
+ */
+const endFace = (k: Kit, side: number, out = 0): PaintFace => paintFace(k, side * (k.hl + out), 0, 0, (-side * Math.PI) / 2);
+
+/**
+ * A line of lettering on the strip of ground in front of the near kerb, which is in frame all
+ * through a match and never played on, so it can shout. Any further from the touchline and the
+ * bottom of the screen cuts it; any nearer and the kerb does. y is just above the ground there.
+ */
+function nearLine(k: Kit, paint: Paint, text: string, y: number): void {
+  floorFace(k, y).text(paint, text, 0.39, 0, -k.hw - 0.82, 0, { tall: 1.15 });
+}
+
+/** The biggest capitals, up to `cap`, that fit a line of lettering into `width`. */
+const fit = (text: string, cap: number, width: number): number => Math.min(cap, (cap * width) / textWidth(text, cap));
+
+/**
+ * Two words on a board behind an end cage, one either side of the post in the middle of it, so
+ * the post never stands in a letter. `mid` and `half` give the board; the words share one size.
+ */
+function words(f: PaintFace, paint: Paint, first: string, second: string, cap: number, mid: number, half: number, v: number, lift: number): void {
+  const size = Math.min(fit(first, cap, half - 0.35), fit(second, cap, half - 0.35));
+  f.text(paint, first, size, mid - half / 2, v + (cap - size) / 2, lift);
+  f.text(paint, second, size, mid + half / 2, v + (cap - size) / 2, lift);
+}
+
+/** How many bays the posts of a barBoundary() make along the far side. */
+const bays = (k: Kit, postGap: number): number => Math.max(1, Math.round((2 * k.hl) / postGap));
+
 function addWater(k: Kit, opts: WaterOptions, x: number, y: number, z: number): void {
   const rig = createWater(opts);
   rig.root.position.set(x, y, z);
@@ -349,6 +419,15 @@ function wornPaint(k: Kit, paint: Paint): void {
     [0.3, 0.64, 0.6, 1.9, 0.15],
   ];
   spots.forEach((s, i) => g.patch(paint, s[2] * f, s[0] * hl, s[1] * hw, 0.009, s[3], 0.66, s[4], i + 1));
+}
+
+/** Small chips out of the lines, in the floor's colour: these courts are played on every evening. */
+function wornLines(k: Kit, floor: Paint, seed: number): void {
+  const f = floorFace(k);
+  const { hl, hw } = k;
+  for (const s of [-1, 1]) f.chips(floor, -hl + 0.2, hl - 0.2, s * (hw - 0.1) - 0.07, s * (hw - 0.1) + 0.07, 12, 0.16, seed + s, FLOOR.lineChips);
+  f.chips(floor, -0.07, 0.07, -hw + 0.3, hw - 0.3, 10, 0.16, seed + 4, FLOOR.lineChips, 1.4);
+  for (const s of [-1, 1]) f.chips(floor, s * (hl - 0.1) - 0.07, s * (hl - 0.1) + 0.07, -hw + 0.3, hw - 0.3, 8, 0.16, seed + 6 + s, FLOOR.lineChips, 1.4);
 }
 
 /** The near side: a kerb and a thin rail, low enough never to hide the play. */
@@ -560,13 +639,17 @@ function kitPile(b: Batch, x: number, z: number, bag: Paint, bottle: Paint, base
 }
 
 /** A hand-turned scoreboard on two posts, facing `ry`. */
-function scoreboard(b: Batch, x: number, z: number, ry: number, post: Paint, board: Paint, card: Paint): void {
+function scoreboard(k: Kit, x: number, z: number, ry: number, post: Paint, board: Paint, card: Paint, digit: Paint, score: string): void {
+  const b = k.props;
   const c = Math.cos(ry);
   const s = Math.sin(ry);
   for (const side of [-1.1, 1.1]) b.block(post, 0.12, 2.4, 0.12, x + c * side, z - s * side, 0, ry);
   b.box(board, 2.8, 1.5, 0.12, x, 2.5, z, ry);
   for (const side of [-0.62, 0.62]) b.box(card, 0.7, 0.9, 0.05, x + c * side + s * 0.08, 2.5, z - s * side + c * 0.08, ry);
   b.box(card, 0.16, 0.08, 0.05, x + s * 0.08, 2.5, z + c * 0.08, ry);
+  const f = paintFace(k, x + s * 0.11, 2.5, z + c * 0.11, ry);
+  f.text(digit, score[0], 0.66, -0.62, -0.33, 0);
+  f.text(digit, score[1], 0.66, 0.62, -0.33, 0);
 }
 
 /** A tall net on poles behind a goal, for courts whose walls are low. */
@@ -608,6 +691,75 @@ function tower(k: Kit, x: number, z: number, w: number, d: number, top: number, 
 /* ------------------------------------------------------------------ */
 /* Venues                                                              */
 /* ------------------------------------------------------------------ */
+
+/**
+ * Gelanggang Taman is the home court, and it is laid out like a songket: pucuk rebung along the
+ * hem, a wau bulan with the centre circle for its moon, the court's name along the near side.
+ * The far wall carries the name again and the nicknames of the crew who grew up here.
+ */
+function kampungPaint(k: Kit, c: { floor: Paint; deep: Paint; tone: Paint; red: Paint; cream: Paint; gold: Paint; mend: Paint }): void {
+  const { hl, hw, gap, depth } = k;
+  const s = hl / 14;
+  const big = hl > 11;
+  const floor = floorFace(k);
+  const r = Math.min(2.4, hw * 0.32);
+
+  floor.wau(c.tone, c.floor, 0, 0, r, FLOOR.shape);
+  floor.pucukRebung(c.tone, c.deep, -hl, hl, hw, -hw * 0.24, big ? 14 : 10, FLOOR.shape);
+  const name = 'GELANGGANG TAMAN';
+  const cap = fit(name, 9, 2 * hl * 0.84);
+  floor.text(c.deep, name, cap, 0, -hw * 0.9, FLOOR.text, { tall: 1.3 });
+  floor.chips(c.floor, -hl * 0.84, hl * 0.84, -hw * 0.9, -hw * 0.9 + cap * 1.3, big ? 90 : 60, 0.3, 3, FLOOR.chips);
+  floor.chips(c.floor, -hl + 0.3, hl - 0.3, hw * 0.78, hw - 0.3, 18, 0.34, 5, FLOOR.chips);
+
+  // The far wall. The skirt is 0.2 high and the cap sits at 1.0.
+  const wall = farFace(k);
+  const mid = 4.3 * s;
+  wall.slant(c.red, -mid, mid - 0.2, 0.2, 1.0, 0.2, 0.004);
+  wall.text(c.cream, name, fit(name, 0.56, 2 * mid - 1.1), 0, 0.32, 0.008);
+  for (const e of [-1, 1]) {
+    const x0 = e < 0 ? -hl : hl - 4.2 * s;
+    wall.rect(c.deep, x0, x0 + 4.2 * s, 0.2, 1.0, 0.004);
+    wall.pucukRebung(c.gold, c.red, x0, x0 + 4.2 * s, 0.2, 0.66, 6, 0.008, 0.004);
+  }
+  wall.slant(c.deep, -mid - 0.5, -mid - 0.2, 0.2, 1.0, 0.2, 0.004);
+  wall.slant(c.deep, mid + 0.02, mid + 0.32, 0.2, 1.0, 0.2, 0.004);
+  wall.text(c.deep, 'KILAT', 0.5, -7.25 * s, 0.32, 0.004, { lean: 0.2, turn: 0.04 });
+  wall.text(c.deep, 'TEMBOK', 0.44, 7.0 * s, 0.34, 0.004, { turn: -0.03 });
+  wall.poster(c.cream, c.deep, c.red, -9.2 * s, 0.58, 0.5, 0.68, 0.06, 'VS', 0.012);
+  wall.poster(c.cream, c.deep, c.gold, 9.25 * s, 0.56, 0.5, 0.66, -0.07, 'VS', 0.012);
+  wall.drips(c.red, -mid + 0.2, mid - 0.2, 0.2, 0.16, 0.02, 12, 4, 0.016);
+  wall.chips(c.red, -mid + 0.3, mid - 0.3, 0.24, 0.94, 16, 0.1, 9, 0.012);
+  for (const e of [-1, 1]) wall.chips(c.cream, e * hl * 0.84 - 1.9 * s, e * hl * 0.84 + 1.9 * s, 0.24, 0.96, 10, 0.1, 10 + e, 0.02);
+
+  // The end walls: the other two nicknames on the far halves, and the songket hem on the near ones.
+  for (const side of [-1, 1]) {
+    const end = endFace(k, side);
+    const far = -side;
+    const a = far * gap;
+    const b = far * hw;
+    end.rect(c.deep, Math.min(a, b), Math.max(a, b), 0.2, 1.0, 0.004);
+    const word = side < 0 ? 'MERIAM' : 'MAESTRO';
+    end.text(c.gold, word, fit(word, 0.58, (hw - gap) * 0.8), (a + b) / 2, 0.32, 0.008);
+    end.pucukRebung(c.red, null, Math.min(-a, -b), Math.max(-a, -b), 0.2, 0.62, 7, 0.004);
+    // Behind the net: dark, so the goal frame and a ball in the net stand out.
+    endFace(k, side, depth + 0.3).rect(c.deep, -gap, gap, 0, 1.0, 0.004);
+  }
+
+  // The apron, at full strength because nobody plays there: the house rule on the near side (home
+  // before Maghrib), and the way to the motorbike parking behind the left goal.
+  const apron = floorFace(k, -0.035);
+  nearLine(k, c.red, 'BALIK SEBELUM MAGHRIB', -0.031);
+  apron.text(c.gold, 'MOTOR', 0.9, -hl - 2.9, hw * 0.52, 0.004, { tall: 1.4 });
+  apron.arrow(c.gold, -hl - 1.3, hw * 0.44, 3.2, 0.3, Math.PI, 0.004);
+  // Where the concrete has been patched: under the lettering, over the slab.
+  const mend = (r0: number, x: number, z: number, sx: number, ry: number, seed: number): void => k.ground.patch(c.mend, r0, x, z, -0.033, sx, 0.7, ry, seed);
+  mend(1.0, -hl * 0.72, hw + 1.1, 1.9, 0.2, 2);
+  mend(0.7, hl * 0.62, hw + 0.9, 2.4, -0.1, 5);
+  mend(1.1, hl + 2.6, -hw * 0.55, 1.2, 0.8, 3);
+  mend(0.8, -hl - 3.4, hw * 0.3, 1.5, 0.4, 6);
+  mend(0.9, hl * 0.5, -hw - 1.9, 1.8, 0.1, 8);
+}
 
 /** Gelanggang Taman: painted concrete, low walls, a monsoon drain, kampung houses and coconut palms. */
 function kampungCourt(k: Kit): number {
@@ -654,9 +806,12 @@ function kampungCourt(k: Kit): number {
 
   g.slab(blue, 2 * hl, 2 * hw, 0, 0, 0);
   // The centre circle stays in the floor's own hue, a shade darker: a red kit kicks off here.
-  courtPaint(k, red, lit(0x2f62a6, 'paint'));
+  const deep = lit(0x2f62a6, 'paint');
+  courtPaint(k, red, deep);
   wornPaint(k, lit(0x4b80bf, 'paint'));
   courtLines(k, line);
+  wornLines(k, blue, 11);
+  kampungPaint(k, { floor: blue, deep, tone: lit(0x346cb5, 'paint'), red, cream: line, gold: lit(PALETTE.kunyit, 'paint'), mend: concreteDark });
 
   // Chalked hopscotch behind the right-hand goal: it is a neighbourhood court first.
   const hx = hl + 2.5;
@@ -733,7 +888,7 @@ function kampungCourt(k: Kit): number {
   p.cyl(metal, 0.03, 0.03, 0.62, hl * 0.45, 1.98, lz, 4);
 
   // Behind the left goal: the scoreboard. Behind the right goal: a bench with somebody's kit.
-  scoreboard(p, -hl - 4.1, -hw + 2.6, 0.75, metal, lit(PALETTE.ink, 'wood'), line);
+  scoreboard(k, -hl - 4.1, -hw + 2.6, 0.75, metal, lit(PALETTE.ink, 'wood'), line, deep, '54');
   bench(p, hl + 4.4, -2.6, -Math.PI / 2, wood, metal);
   kitPile(p, hl + 4.3, -1.2, flagGold, bottle, -0.035);
 
@@ -743,6 +898,82 @@ function kampungCourt(k: Kit): number {
   p.block(brick, 0.22, 1.77, hw, nx, hw / 2 + 2.6, -0.07);
   p.block(zinc, 0.08, 1.5, 2.0, nx, 1.6);
   return PALETTE.white;
+}
+
+/**
+ * Flat Seri Bayu: the court wears the block's own paint. Flats like these carry their letter
+ * and number down the side in characters a storey high, with a stripe running past, and here
+ * the same thing lies on the floor: C, and fifteen floors up. Budak Flat have boarded up the
+ * foot of the cage and signed it.
+ */
+function rooftopPaint(k: Kit, c: { floor: Paint; deep: Paint; tone: Paint; red: Paint; gold: Paint; cream: Paint; board: Paint }): void {
+  const { hl, hw, gap } = k;
+  const s = hl / 13;
+  const big = hl > 10;
+  const floor = floorFace(k);
+  const edge = hw - 0.06;
+
+  // One half of the floor is a shade darker, split on a slant through the kick-off spot, and the
+  // characters change places with it: C in the dark tone, 15 in the light one.
+  const lean = hw * 0.9;
+  floor.poly(c.tone, [-lean / 2, -edge, hl - 0.06, -edge, hl - 0.06, edge, lean / 2, edge], FLOOR.shape);
+  floor.slant(c.tone, -lean / 2 - 0.9 * s, -lean / 2 - 0.5 * s, -edge, edge, lean, FLOOR.shape);
+  floor.slant(c.floor, -lean / 2 + 0.5 * s, -lean / 2 + 0.9 * s, -edge, edge, lean, FLOOR.shape2);
+  const cap = fit('15', hw * 0.94, hl * 0.53);
+  const tall = 1.4;
+  const foot = (-cap * tall) / 2;
+  const at = hl * 0.48;
+  floor.text(c.tone, 'C', cap, -at, foot, FLOOR.text, { tall });
+  floor.text(c.floor, '15', cap, at, foot, FLOOR.text, { tall });
+  for (const e of [-1, 1]) floor.chips(e < 0 ? c.floor : c.tone, e * at - 2.9 * s, e * at + 2.9 * s, foot, -foot, big ? 44 : 30, 0.3, 7 + e, FLOOR.chips);
+
+  // Boards wired to the outside of the cage along its foot, one to a bay so that no post stands
+  // in a word. Two bays stay open, and a small court leaves out the boards at the corners.
+  const wall = farFace(k, -0.07);
+  const H = 0.95;
+  const n = bays(k, 2.6);
+  const bay = (2 * hl) / n;
+  const centre = n % 2 ? ['BLOK C'] : ['BLOK', 'C'];
+  const row: (string | null)[] = ['BUDAK', 'FLAT', null, ...centre, null, 'SERI', 'BAYU'];
+  if (n > row.length) {
+    row.unshift('C15');
+    row.push('VS');
+  }
+  row.forEach((word, i) => {
+    if (word === null) return;
+    const u0 = -hl + bay * i;
+    const u = u0 + bay / 2;
+    const right = i > n / 2 + 1;
+    const dark = word === 'C15' || (right && word !== 'VS');
+    wall.rect(dark ? c.red : c.board, u0 + 0.03, u0 + bay - 0.03, 0.04, H, 0);
+    if (word === 'VS') {
+      wall.poster(c.cream, c.deep, c.red, u - 0.5, 0.52, 0.56, 0.76, 0.05, 'VS', 0.008);
+      wall.poster(c.cream, c.deep, c.gold, u + 0.45, 0.5, 0.56, 0.76, -0.08, 'VS', 0.008);
+      return;
+    }
+    const blok = centre.includes(word);
+    const size = fit(word, 0.64, bay - 0.45);
+    wall.text(dark ? c.cream : blok ? c.red : c.deep, word, size, u, 0.5 - size / 2, 0.008);
+    if (blok) wall.drips(c.red, u - textWidth(word, size) / 2 + 0.1, u + textWidth(word, size) / 2 - 0.1, 0.52 - size / 2, 0.14, 0.05, 4, 8 + i, 0.008);
+    wall.chips(dark ? c.red : c.board, u0 + 0.2, u0 + bay - 0.2, 0.1, 0.9, 5, 0.1, 15 + i, 0.012);
+  });
+
+  // The ends: a board on each half of the cage. The lift is broken, so take the stairs.
+  for (const side of [-1, 1]) {
+    const end = endFace(k, side, 0.07);
+    const far = -side;
+    const mid = (far * (gap + hw)) / 2;
+    const half = (hw - gap) / 2 - 0.15;
+    end.rect(side < 0 ? c.board : c.red, mid - half, mid + half, 0.04, H, 0);
+    if (side < 0) words(end, c.red, 'LIF', 'ROSAK', 0.62, mid, half, 0.2, 0.008);
+    else words(end, c.cream, 'NAIK', 'TANGGA', 0.62, mid, half, 0.2, 0.008);
+    end.rect(side < 0 ? c.red : c.board, -mid - half, -mid + half, 0.04, H, 0);
+  }
+
+  // On the slab: if the ball goes over, you go down for it. Hazard paint behind each goal.
+  nearLine(k, c.gold, 'BOLA JATUH? TURUN SENDIRI!', -0.027);
+  const roof = floorFace(k, -0.027);
+  for (const e of [-1, 1]) roof.hazard(c.gold, e * (hl + 2.1) - 0.45, e * (hl + 2.1) + 0.45, gap + 0.4, hw * 0.94, 0.3, 0);
 }
 
 /** Flat Seri Bayu rooftop: a wire cage on a roof slab, water tanks, and the town's rooftops below. */
@@ -779,11 +1010,18 @@ function rooftopCage(k: Kit): number {
   const roofZ = -2;
   g.slab(slab, roofW, roofD, 0, roofZ, -0.035);
   g.slab(floor, 2 * hl, 2 * hw, 0, 0, 0);
-  courtPaint(k, area, lit(0x2c5759, 'paint'));
+  const deep = lit(0x2c5759, 'paint');
+  courtPaint(k, area, deep);
   wornPaint(k, lit(0x4b7a79, 'paint'));
   courtLines(k, line);
-  // Bitumen expansion joints in the slab.
+  wornLines(k, floor, 21);
+  rooftopPaint(k, { floor, deep, tone: lit(0x305f61, 'paint'), red: lit(PALETTE.sambal, 'paint'), gold: lit(PALETTE.kunyit, 'paint'), cream: line, board: warmWall });
+  // Bitumen sealed over the leaks, and the expansion joints in the slab.
   for (let i = -3; i <= 3; i++) g.slab(tar, 0.08, roofD, i * 6.2 + 3.1, roofZ, -0.03);
+  g.patch(tar, 0.8, -hl * 0.78, hw + 1.0, -0.032, 2.2, 0.6, 0.1, 3);
+  g.patch(tar, 0.7, hl * 0.72, hw + 0.9, -0.032, 1.8, 0.7, -0.2, 6);
+  g.patch(tar, 0.9, -hl - 2.9, -1.2, -0.032, 0.8, 1.6, 0.2, 4);
+  g.patch(tar, 0.8, hl + 3.0, 2.9, -0.032, 0.9, 1.4, -0.3, 7);
 
   // The block itself, and the street far below.
   g.box(plaster, roofW, 44, roofD, 0, -22.08, roofZ);
@@ -828,6 +1066,10 @@ function rooftopCage(k: Kit): number {
   p.box(steel, 1.0, 1.9, 0.08, sx, 0.95, sz + 1.62);
   p.box(steel, 0.36, 0.08, 0.16, sx, 2.24, sz + 1.68);
   glow.box(light, 0.3, 0.12, 0.12, sx, 2.15, sz + 1.68);
+  // The floor number either side of the door, the way every landing below has it.
+  const hut = paintFace(k, sx, 0, sz + 1.605);
+  hut.text(deep, 'C', 0.95, -1.1, 0.9, 0);
+  hut.text(deep, '15', 0.95, 1.1, 0.9, 0);
   if (k.lit) k.pools.add(sx, sz + 2.5, 2.8, LIGHT.warm, 0.1);
   // Plastic stools stacked by the door, and pots somebody waters.
   for (let i = 0; i < 3; i++) p.cyl(stool, 0.15, 0.2, 0.42, sx - 1.2, 0.21 + i * 0.13, sz + 1.95, 4, 0, 0, Math.PI / 4);
@@ -858,8 +1100,7 @@ function rooftopCage(k: Kit): number {
   const bz = -hw - 2.7;
   for (const x of [-2.5, 1.3]) p.cyl(steel, 0.04, 0.04, 1.5, x, 0.75, bz, 5);
   p.box(clothCream, 3.8, 0.9, 0.03, -0.6, 0.9, bz);
-  p.box(clothRed, 3.8, 0.16, 0.035, -0.6, 1.12, bz);
-  p.box(clothRed, 3.8, 0.16, 0.035, -0.6, 0.68, bz);
+  paintFace(k, -0.6, 0, bz + 0.02).text(lit(PALETTE.sambal, 'paint'), 'FLAT SERI BAYU', fit('FLAT SERI BAYU', 0.5, 3.5), 0, 0.7, 0);
 
   // A satellite dish and an antenna with its warning light.
   p.cyl(steel, 0.05, 0.05, 1.2, hl + 5.2, 0.6, -hw - 4, 5);
@@ -904,6 +1145,59 @@ function rooftopCage(k: Kit): number {
   return PALETTE.white;
 }
 
+/**
+ * Padang SK Taman Harmoni on sports day. Grass takes no stencil, so the school's initials are
+ * mown into it, and the colour is on the fence: the school's banner in the middle and the four
+ * sports houses either side of it. The running track has its lane numbers, the corridor its motto.
+ */
+function schoolPaint(k: Kit, c: { mown: Paint; white: Paint; gold: Paint; red: Paint; blue: Paint; green: Paint; ink: Paint }): void {
+  const { hl, hw, gap } = k;
+  const s = hl / 15;
+  const floor = floorFace(k);
+
+  // Two letters a side, from one goal area to the other.
+  const cap = Math.min(hw * 0.7, (hl - 3.2 * s - hw * 0.32) * 0.62);
+  const tall = 1.4;
+  for (const e of [-1, 1]) floor.text(c.mown, e < 0 ? 'SK' : 'TH', cap, e * hl * 0.47, (-cap * tall) / 2, FLOOR.text, { tall });
+
+  // Banners tied to the pitch side of the fence, just in front of the posts.
+  const H = 0.95;
+  const tie = farFace(k, 0.06);
+  const banner = (face: PaintFace, cloth: Paint, ink: Paint, u0: number, u1: number, text: string, size: number, hem: Paint): void => {
+    face.rect(cloth, u0, u1, 0.1, H, 0);
+    face.rect(hem, u0, u1, 0.1, 0.17, 0.004);
+    face.rect(hem, u0, u1, H - 0.07, H, 0.004);
+    const cap = fit(text, size, u1 - u0 - 0.5);
+    face.text(ink, text, cap, (u0 + u1) / 2, 0.525 - cap / 2, 0.004);
+  };
+  banner(tie, c.white, c.blue, -4.1 * s, 4.1 * s, 'SK TAMAN HARMONI', 0.56, c.red);
+  banner(tie, c.red, c.white, -14.7 * s, -11.1 * s, 'MERAH', 0.56, c.gold);
+  banner(tie, c.gold, c.ink, -10.9 * s, -7.9 * s, 'KUNING', 0.56, c.ink);
+  banner(tie, c.green, c.white, 7.9 * s, 10.9 * s, 'HIJAU', 0.56, c.gold);
+  banner(tie, c.blue, c.white, 11.1 * s, 14.7 * s, 'BIRU', 0.56, c.gold);
+  // Two more on each end fence, either side of the goal.
+  for (const side of [-1, 1]) {
+    const end = endFace(k, side, -0.06);
+    const far = -side;
+    const mid = (far * (gap + hw)) / 2;
+    banner(end, side < 0 ? c.blue : c.red, c.white, mid - 2.6 * s, mid + 2.6 * s, 'HARI SUKAN', 0.6, c.gold);
+    banner(end, side < 0 ? c.green : c.gold, side < 0 ? c.white : c.ink, -mid - 2.6 * s, -mid + 2.6 * s, side < 0 ? 'HIJAU' : 'KUNING', 0.56, c.white);
+  }
+
+  // The track: lane numbers, and the start and finish of the hundred metres.
+  const track = floorFace(k, -0.022);
+  const lane = (i: number): number => hw + 3.4 + 1.2 * (i - 1) - 0.42;
+  for (let i = 0; i < 3; i++) {
+    track.text(c.white, String(3 - i), 0.6, -hl * 0.62, lane(i), 0, { tall: 1.4 });
+    track.text(c.white, String(3 - i), 0.6, hl * 0.9, lane(i), 0, { tall: 1.4 });
+  }
+  track.rect(c.white, -hl * 0.7, -hl * 0.7 + 0.1, hw + 1.62, hw + 5.2, 0);
+  track.text(c.white, 'MULA', 0.9, -hl * 0.88, hw + 2.6, 0, { tall: 1.5 });
+
+  // The sign every school field has: keep off the grass.
+  nearLine(k, c.white, 'JANGAN PIJAK RUMPUT', -0.06);
+}
+
 /** Padang SK Taman Harmoni: mown grass, a green fence, the running track and the school block behind. */
 function schoolField(k: Kit): number {
   const { ground: g, props: p, glow, hl, hw } = k;
@@ -940,6 +1234,7 @@ function schoolField(k: Kit): number {
   const sw = (2 * hl) / stripes;
   for (let i = 0; i < stripes; i += 2) g.slab(stripe, sw, 2 * hw, -hl + sw * (i + 0.5), 0, 0.005);
   courtLines(k, white);
+  schoolPaint(k, { mown: turf, white, gold, red: lit(PALETTE.sambal, 'fabric'), blue: lit(PALETTE.langit, 'fabric'), green: lit(PALETTE.pandan, 'fabric'), ink: board });
   // Worn goalmouths.
   for (const s of [-1, 1]) g.patch(soil, 1.6, s * (hl - 1.1), 0, 0.008, 0.8, 1.2, 0, s + 2);
 
@@ -971,10 +1266,6 @@ function schoolField(k: Kit): number {
     kitPile(p, x - 0.6, -hw - 0.98, clothRed, bottle, 0.5);
     kitPile(p, x + 0.9, -hw - 0.55, clothBlue, bottle, -0.07);
   }
-  // The sports-day banner on the outside of the fence, between the shelters.
-  p.box(clothWhite, 4.2, 0.8, 0.03, 0, 1.0, -hw - 0.1);
-  p.box(clothRed, 4.2, 0.12, 0.035, 0, 1.26, -hw - 0.1);
-  p.box(clothRed, 4.2, 0.12, 0.035, 0, 0.74, -hw - 0.1);
 
   // The school: a two-storey block with an open corridor on each floor. Far enough to cast nothing on the field.
   const bz = -hw - 11.5;
@@ -1003,7 +1294,9 @@ function schoolField(k: Kit): number {
   g.box(sheet, bw, 0.45, 0.08, 0, 0.4, bz + 5.12);
   // The school's name board and its flag: painted metal and cloth, lit by the sun like everything else.
   g.box(board, 9, 1.0, 0.1, 0, 6.5, bz + 3.32);
-  g.box(gold, 8.4, 0.12, 0.12, 0, 6.5, bz + 3.36);
+  paintFace(k, 0, 6.5, bz + 3.4).text(gold, 'SEKOLAH KEBANGSAAN TAMAN HARMONI', 0.38, 0, -0.19, 0);
+  // The motto along the corridor, in letters you can read from the gate.
+  paintFace(k, 0, 4.15, bz + 5.17).text(white, 'RAJIN DAN USAHA TANGGA KEJAYAAN', 0.66, 0, -0.33, 0);
   g.box(gold, 8.4, 0.12, 0.12, 0, 6.82, bz + 3.36);
   g.box(gold, 8.4, 0.12, 0.12, 0, 6.18, bz + 3.36);
   p.cyl(steel, 0.05, 0.07, 8, -9.5, 4, -hw - 6.2, 6);
@@ -1012,7 +1305,7 @@ function schoolField(k: Kit): number {
   p.box(clothBlue, 0.8, 0.5, 0.05, -9.05, 7.45, -hw - 6.19);
 
   // A hand-turned scoreboard and shade trees.
-  scoreboard(p, hl + 4.5, -hw + 1.5, -0.5, steel, board, white);
+  scoreboard(k, hl + 4.5, -hw + 1.5, -0.5, steel, board, white, board, '31');
   tree(p, f, -hl - 6, -hw - 1, 7);
   tree(p, f, -hl - 9, 5, 6);
   tree(p, f, hl + 7.5, -hw - 6.5, 7.5);
@@ -1020,6 +1313,80 @@ function schoolField(k: Kit): number {
   tree(p, f, -hl - 12, -hw - 9, 6.5);
   tree(p, f, 25, -hw - 7, 5.5);
   return PALETTE.white;
+}
+
+/**
+ * Gelanggang Besi belongs to somebody, and says so. The centre circle is the hole of a great
+ * steel nut, the crew's name lies across both halves, and the zinc on the far side keeps the
+ * score of who has been sent home: their names struck out, yours with a question mark.
+ * There are `panels` sheets of zinc, and the one `open` places from either end is missing.
+ */
+function rivalPaint(k: Kit, c: { floor: Paint; tone: Paint; deep: Paint; red: Paint; gold: Paint; chalk: Paint; black: Paint }, panels: number, open: number): void {
+  const { hl, hw, gap, depth } = k;
+  const s = hl / 14;
+  const big = hl > 11;
+  const floor = floorFace(k);
+  const r = Math.min(2.4, hw * 0.32);
+
+  floor.nut(c.tone, 0, 0, r * 1.68, r * 1.02, Math.PI / 6, FLOOR.shape);
+  // From the nut to the goal area, with a hand's width to spare at both ends.
+  const from = r * 1.46 + 0.3;
+  const to = hl - Math.min(3.2, hl * 0.24) - 0.3;
+  const cap = fit('GENG', 9, to - from);
+  const tall = 1.65;
+  const foot = (-cap * tall) / 2;
+  const at = (from + to) / 2;
+  floor.text(c.deep, 'GENG', cap, -at, foot, FLOOR.text, { tall });
+  floor.text(c.deep, 'BESI', cap, at, foot, FLOOR.text, { tall });
+  for (const e of [-1, 1]) floor.chips(c.floor, e * at - (to - from) / 2, e * at + (to - from) / 2, foot, -foot, big ? 46 : 32, 0.3, 12 + e, FLOOR.chips);
+
+  const zinc = farFace(k, -0.055);
+  // The name on a black ground rolled over whatever was there before, and a crown either side.
+  const sheet = (2 * hl) / panels;
+  const size = fit('GENG BESI', 0.84, sheet * (panels - 2 * open - 2) - 3.4 * s);
+  const wide = textWidth('GENG BESI', size) / 2;
+  zinc.roller(c.black, -wide - 0.5, wide + 0.5, 0.06, 1.22, 9, 0);
+  zinc.text(c.red, 'GENG BESI', size, 0, 0.24, 0.005);
+  zinc.drips(c.red, -wide, wide, 0.25, 0.18, 0.07, 11, 2, 0.01);
+  for (const e of [-1, 1]) zinc.crown(c.gold, e * (wide + 0.5 + 0.55 * s), 0.34, 0.72 * s, 0.56, 0);
+
+  // Who has been sent home, one name to a sheet, and who is next. Posters for the next match.
+  const sign = (i: number, name: string, paint: Paint, out: boolean): void => {
+    const u = -hl + sheet * (i + 0.5);
+    const cap = fit(name, 0.74, sheet - 0.5);
+    const w = textWidth(name, cap) / 2;
+    zinc.text(paint, name, cap, u, 0.64 - cap / 2, 0);
+    if (out) zinc.strike(c.red, u - w - 0.12, u + w + 0.12, 0.4, 0.88, 0.1, 0.005);
+  };
+  sign(0, 'OTAI', c.black, true);
+  if (open > 1) sign(1, 'FLAT', c.black, true);
+  sign(panels - open, 'TAMAN?', c.gold, false);
+  if (open > 1) {
+    const u = hl - sheet / 2;
+    zinc.poster(c.chalk, c.black, c.red, u - 0.62, 0.64, 0.66, 0.92, 0.06, 'VS', 0);
+    zinc.poster(c.chalk, c.black, c.gold, u + 0.22, 0.6, 0.66, 0.92, -0.04, 'VS', 0);
+  }
+
+  // Painted boards on the end cages: the way out, for visitors.
+  for (const side of [-1, 1]) {
+    const end = endFace(k, side, 0.09);
+    const far = -side;
+    const mid = (far * (gap + hw)) / 2;
+    const half = (hw - gap) / 2 - 0.2;
+    end.rect(side < 0 ? c.red : c.black, mid - half, mid + half, 0.06, 1.15, 0);
+    if (side < 0) words(end, c.black, 'BALIK', 'RUMAH', 0.72, mid, half, 0.25, 0.005);
+    else words(end, c.gold, 'JALAN', 'KELUAR', 0.72, mid, half, 0.25, 0.005);
+    end.rect(side < 0 ? c.black : c.red, -mid - half, -mid + half, 0.06, 1.15, 0);
+    end.hazard(side < 0 ? c.gold : c.black, -mid - half, -mid + half, 0.06, 1.15, 0.5, 0.005);
+  }
+
+  // On the road: come in if you dare, and hazard paint behind each goal.
+  nearLine(k, c.red, 'MASUK KALAU BERANI', -0.06);
+  const road = floorFace(k, -0.06);
+  for (const e of [-1, 1]) {
+    const x = e * (hl + depth + 1.3);
+    road.hazard(c.gold, x - 0.4, x + 0.4, -hw * 0.5, hw * 0.9, 0.4, 0);
+  }
 }
 
 /** Gelanggang Besi: Geng Besi's steel cage on cracked tarmac beside the flyover, tagged all over. */
@@ -1032,7 +1399,6 @@ function rivalTurf(k: Kit): number {
   const red = lit(PALETTE.sambal, 'paint');
   const gold = lit(PALETTE.kunyit, 'paint');
   const blue = lit(PALETTE.langit, 'paint');
-  const purple = lit(PALETTE.ungu, 'paint');
   const chalk = lit(PALETTE.roadLine, 'paint');
   const kerbBlack = lit(PALETTE.black, 'paint');
   const paving = lit(PALETTE.concreteDark, 'paving');
@@ -1050,11 +1416,13 @@ function rivalTurf(k: Kit): number {
   g.slab(tarmac, 170, 120, 0, -14, -0.07);
   g.slab(court, 2 * hl, 2 * hw, 0, 0, 0);
   // No red in the centre circle, so the ball and a red kit stand out at kick-off.
-  courtPaint(k, area, lit(0x474d66, 'paint'));
+  const deep = lit(0x474d66, 'paint');
+  courtPaint(k, area, deep);
   wornPaint(k, lit(0x666d84, 'asphalt'));
   courtLines(k, gold);
+  wornLines(k, court, 31);
   // Patched tarmac and the road the flyover follows.
-  g.slab(patch, 7, 3.2, -4, hw * 0.35, 0.004, 0.3);
+  g.slab(patch, 5.5, 2.3, -hl * 0.56, hw * 0.66, 0.004, 0.14);
   g.slab(patch, 4.5, 2.4, 6.5, -hw * 0.45, 0.004, -0.2);
   for (let i = -6; i <= 6; i++) g.slab(chalk, 2.4, 0.16, i * 6, -hw - 9.5, -0.03);
   // The deck overhead shuts out the sky: a flat darkening of the road under it. Unlit on
@@ -1079,46 +1447,16 @@ function rivalTurf(k: Kit): number {
   barBoundary(k, { height: 3.2, post: 0.15, postGap: 2.8, posts: steel, rails: [0.04, 1.25, 2.2, 3.2], railPaint: steel, barGap: 0.7, bars });
   nearRail(k, steel, steel, 0.2);
 
-  // Corrugated panels along the foot of the far side, and the crew's tags on them: spray
-  // paint on zinc, lit like the zinc is.
+  // Corrugated panels along the foot of the far side: what rivalPaint() sprays on.
   const panels = Math.round((2 * hl) / 2.8);
+  const panelW = (2 * hl) / panels;
+  const open = Math.floor(panels * 0.2);
   for (let i = 0; i < panels; i++) {
-    if (i % 4 === 3) continue;
-    const x = -hl + 1.4 + i * 2.8;
-    p.box(i % 2 ? zincA : zincB, 2.7, 1.2, 0.06, x, 0.64, -hw - 0.09);
+    // One panel is missing on each side: the crew's own way in.
+    if (i === open || i === panels - 1 - open) continue;
+    p.box(i % 2 ? zincA : zincB, panelW - 0.1, 1.2, 0.06, -hl + panelW * (i + 0.5), 0.64, -hw - 0.09);
   }
-  const tag = (paint: Paint, w: number, h: number, x: number, y: number, rz: number): void => {
-    p.box(paint, w, h, 0.03, x, y, -hw - 0.04, 0, 0, rz);
-  };
-  // "GB" in block strokes, then crowns, bolts and a tally of wins.
-  const gx = -1.5;
-  tag(red, 0.16, 0.8, gx - 0.3, 0.68, 0);
-  tag(red, 0.6, 0.16, gx, 1.02, 0);
-  tag(red, 0.6, 0.16, gx, 0.34, 0);
-  tag(red, 0.16, 0.36, gx + 0.26, 0.5, 0);
-  tag(red, 0.32, 0.14, gx + 0.14, 0.68, 0);
-  const bx = -0.45;
-  tag(gold, 0.16, 0.84, bx - 0.26, 0.68, 0);
-  tag(gold, 0.5, 0.15, bx, 1.03, 0);
-  tag(gold, 0.5, 0.15, bx, 0.68, 0);
-  tag(gold, 0.5, 0.15, bx, 0.33, 0);
-  tag(gold, 0.15, 0.3, bx + 0.26, 0.86, 0);
-  tag(gold, 0.15, 0.3, bx + 0.26, 0.5, 0);
-  const bolt = (x: number, paint: Paint): void => {
-    tag(paint, 0.16, 0.55, x, 0.86, 0.5);
-    tag(paint, 0.5, 0.14, x, 0.66, 0);
-    tag(paint, 0.16, 0.55, x, 0.44, 0.5);
-  };
-  bolt(-hl * 0.66, blue);
-  bolt(hl * 0.37, purple);
-  bolt(hl * 0.77, red);
-  for (const x of [-hl * 0.46, hl * 0.9]) {
-    tag(gold, 1.1, 0.14, x, 0.42, 0);
-    for (let i = -1; i <= 1; i++) tag(gold, 0.14, 0.5, x + i * 0.42, 0.72, -i * 0.35);
-  }
-  const tx = -hl * 0.84;
-  for (let i = 0; i < 4; i++) tag(blue, 0.07, 0.5, tx + i * 0.17, 0.66, 0);
-  tag(blue, 0.07, 0.86, tx + 0.26, 0.66, 1.05);
+  rivalPaint(k, { floor: court, tone: patch, deep, red, gold, chalk, black: kerbBlack }, panels, open);
 
   // The flyover: deck, parapets and four fat pillars, every one of them painted.
   const fz = -hw - 8.5;
@@ -1127,23 +1465,19 @@ function rivalTurf(k: Kit): number {
   g.box(concreteDark, 130, 1.0, 0.4, 0, deckY + 1.2, fz + 5.3);
   g.box(concreteDark, 130, 1.0, 0.4, 0, deckY + 1.2, fz - 5.3);
   const pillarZ = -hw - 5;
-  const sprays = [red, blue, gold, purple];
   [-24, -8, 8, 24].forEach((x, i) => {
     p.block(concrete, 2.3, deckY - 1.6, 2.3, x, pillarZ, -0.07);
     g.box(concreteDark, 3.6, 1.1, 9.5, x, deckY - 1.25, fz + 1);
-    const a = sprays[i % sprays.length];
-    const b = sprays[(i + 2) % sprays.length];
-    const face = pillarZ + 1.17;
+    // The crew's name down every pillar for the opening shot, and a painted foot for the match.
+    const a = i % 2 ? gold : red;
+    const face = paintFace(k, x, 0, pillarZ + 1.155);
+    ['B', 'E', 'S', 'I'].forEach((ch, j) => face.text(a, ch, 1.35, 0, 6.3 - j * 1.55, 0));
+    for (const side of [-1, 1]) paintFace(k, x + side * 1.155, 0, pillarZ, (side * Math.PI) / 2).rect(a, -1.15, 1.15, -0.07, 1.3, 0);
     // The third pillar keeps its foot clear for the lightbox sign.
-    if (i !== 2) {
-      p.box(a, 1.7, 0.3, 0.03, x, 0.75, face, 0, 0, 0.35);
-      p.box(a, 1.7, 0.3, 0.03, x, 1.35, face, 0, 0, -0.35);
-    }
-    p.box(b, 0.32, 1.5, 0.03, x - 0.55, 2.4, face, 0, 0, 0.2);
-    p.box(b, 0.32, 1.5, 0.03, x + 0.1, 2.5, face, 0, 0, -0.15);
-    p.box(gold, 1.5, 0.16, 0.03, x, 3.5, face);
-    p.box(a, 0.03, 0.3, 1.7, x + 1.17, 1.0, pillarZ, 0, 0.35, 0);
-    p.box(b, 0.03, 1.4, 0.3, x - 1.17, 1.6, pillarZ);
+    if (i === 2) return;
+    face.rect(a, -1.15, 1.15, -0.07, 1.3, 0);
+    face.nut(kerbBlack, 0, 0.66, 0.5, 0.24, 0, 0.005);
+    face.drips(a, -1.0, 1.0, 1.66, 0.3, 1.3, 5, i + 1, 0);
   });
 
   // Strip lights under the deck, and what they throw on the road.
@@ -1158,14 +1492,7 @@ function rivalTurf(k: Kit): number {
   const sz = pillarZ + 1.24;
   p.box(steel, 1.96, 0.92, 0.12, sx, 0.42, sz, 0, -0.12);
   glow.box(fire ?? lit(0xd9c9a8, 'plastic'), 1.76, 0.72, 0.04, sx, 0.42, sz + 0.075, 0, -0.12);
-  // "BESI" in steel strokes: [x, y from the sign's centre, width, height].
-  const strokes: number[][] = [
-    [-0.72, 0, 0.08, 0.44], [-0.57, 0.18, 0.24, 0.08], [-0.57, 0, 0.24, 0.08], [-0.57, -0.18, 0.24, 0.08], [-0.44, 0.09, 0.08, 0.12], [-0.44, -0.09, 0.08, 0.12],
-    [-0.24, 0, 0.08, 0.44], [-0.09, 0.18, 0.28, 0.08], [-0.11, 0, 0.22, 0.08], [-0.09, -0.18, 0.28, 0.08],
-    [0.35, 0.18, 0.34, 0.08], [0.35, 0, 0.34, 0.08], [0.35, -0.18, 0.34, 0.08], [0.22, 0.09, 0.08, 0.14], [0.48, -0.09, 0.08, 0.14],
-    [0.7, 0, 0.09, 0.44],
-  ];
-  for (const s of strokes) p.box(steel, s[2], s[3], 0.03, sx + s[0], 0.42 + s[1], sz + 0.105 - s[1] * 0.12, 0, -0.12);
+  paintFace(k, sx, 0.42, sz, 0, -0.12).text(kerbBlack, 'BESI', 0.5, 0, -0.25, 0.1);
   if (k.lit) k.pools.add(sx, sz + 1.1, 2.6, LIGHT.fire, 0.09, -0.04);
   const wx = 7.3;
   const wz = -hw - 3.95;
@@ -1212,6 +1539,57 @@ function rivalTurf(k: Kit): number {
     if (k.lit) for (let r = 0; r < 3; r++) glow.box(sodium, 1.1, 0.8, 0.05, x - 5 + r * 5, h * 0.35 + ((i + r) % 3) * 3, -hw - 37.9 - (i % 2) * 14);
   });
   return PALETTE.kunyit;
+}
+
+/**
+ * The park has the sign every park has, DILARANG BERMAIN BOLA: no ball games. Somebody has
+ * struck out the first word. The rest of the boards the children painted themselves, with the
+ * bunga raya that the gardener lets grow into the grass.
+ */
+function parkPaint(k: Kit, c: { lush: Paint; cream: Paint; green: Paint; red: Paint; gold: Paint }): void {
+  const { hl, hw, gap } = k;
+  const s = hl / 14.5;
+  const floor = floorFace(k);
+  for (const e of [-1, 1]) floor.bungaRaya(c.lush, null, e * hl * 0.47, e * -0.2, hw * 0.42, e * 0.35 + Math.PI / 2, FLOOR.shape2, 1.2);
+
+  const H = 0.85;
+  const wall = farFace(k);
+  // The council's sign. The children's half starts again on the other side of it.
+  const sign0 = -10.6 * s;
+  const sign1 = -1.2 * s;
+  const text = 'DILARANG BERMAIN BOLA';
+  const cap = fit(text, 0.56, sign1 - sign0 - 1.0 * s);
+  const u = (sign0 + sign1 - textWidth(text, cap)) / 2;
+  const no = textWidth('DILARANG', cap);
+  wall.rect(c.green, sign0, sign1, 0, H, 0.004);
+  wall.text(c.cream, text, cap, u, 0.16, 0.008, { align: 'left' });
+  wall.strike(c.red, u - 0.15, u + no + 0.15, 0.2, 0.1 + cap, 0.12, 0.012);
+  wall.drips(c.red, u + 0.1, u + no * 0.6, 0.25, 0.2, 0.03, 4, 6, 0.016);
+  // Flowers on a gold ground.
+  const row = (from: number, to: number, count: number): void => {
+    wall.slant(c.gold, from, to - 0.2, 0, H, 0.2, 0.004);
+    const step = (to - from) / count;
+    for (let i = 0; i < count; i++) {
+      const x = from + step * (i + 0.5);
+      wall.bungaRaya(c.red, c.cream, x, 0.43 + (i % 2 ? 0.04 : -0.03), 0.38, i * 0.9, 0.012);
+      for (const e of [-1, 1]) wall.poly(c.green, [x + e * 0.3, 0.3, x + e * 0.6, 0.16, x + e * 0.9, 0.34, x + e * 0.6, 0.48], 0.008);
+    }
+  };
+  row(-hl + 0.3, sign0 - 0.3, 2);
+  row(sign1 + 0.3, hl - 0.3, 7);
+
+  for (const side of [-1, 1]) {
+    const end = endFace(k, side);
+    const far = -side;
+    const mid = (far * (gap + hw)) / 2;
+    const half = (hw - gap) / 2;
+    end.rect(side < 0 ? c.red : c.green, mid - half, mid + half, 0, H, 0.004);
+    const word = side < 0 ? 'TIAP PETANG' : 'JAM 5.30';
+    end.text(side < 0 ? c.cream : c.gold, word, fit(word, 0.56, 2 * half - 0.8), mid, 0.18, 0.008);
+    end.rect(side < 0 ? c.gold : c.red, -mid - half, -mid + half, 0, H, 0.004);
+    for (const e of [-0.6, 0, 0.6]) end.bungaRaya(side < 0 ? c.red : c.gold, null, -mid + e * half, 0.42, 0.34, e, 0.008);
+  }
+  nearLine(k, c.cream, 'SATU BOLA SEMUA KAWAN', -0.06);
 }
 
 /** Taman Rekreasi: a kickabout pitch with plank boards, shade trees, a playground and a pond. */
@@ -1264,9 +1642,8 @@ function park(k: Kit): number {
   g.slab(pitch, 2 * hl, 2 * hw, 0, 0, 0);
   for (const s of [-1, 1]) g.patch(soil, 2.1, s * (hl - 1.3), 0, 0.006, 0.85, 1.3, 0, s + 2);
   g.patch(soil, 1.6, 0.6, -0.4, 0.006, 1.4, 0.9, 0, 5);
-  g.patch(lush, 3.4, -6, 3.5, 0.004, 1.5, 0.8, 0, 2);
-  g.patch(lush, 3.0, 7.5, -3.8, 0.004, 1.3, 0.9, 0, 4);
   courtLines(k, chalk);
+  parkPaint(k, { lush, cream: chalk, green: lit(PALETTE.leafDark, 'paint'), red: lit(PALETTE.sambal, 'paint'), gold: lit(PALETTE.kunyit, 'paint') });
 
   solidBoundary(k, 0.85, 0.16, wood, cap);
   nearRail(k, wood, wood, 0.16);

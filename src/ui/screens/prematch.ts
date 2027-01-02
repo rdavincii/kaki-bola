@@ -4,7 +4,7 @@
  */
 import type { ControlMode, PreMatchChoice, PreMatchInfo, TeamMember } from '../../core/contracts';
 import { RULES, rulesGoal } from '../../data/rules';
-import { POSITION_LABEL, btn, clear, clock, el, hex, overall } from '../dom';
+import { POSITION_LABEL, btn, clear, clock, el, hex, overall, textOn } from '../dom';
 import type { Modal, Shell } from '../shell';
 
 const MODE_TEXT: Record<ControlMode, { name: string; line: string }> = {
@@ -33,9 +33,8 @@ export function showPreMatch(
   let mode: ControlMode = info.controlMode;
   const canChoose = needed > 0 && info.squad.length > needed;
 
-  const root = el('div', 'kb-modal kb-scrim kb-center');
-  const sheet = el('div', 'kb-sheet kb-pre');
-  sheet.appendChild(el('div', 'kb-awning'));
+  const root = el('div', 'kb-modal kb-wall');
+  const sheet = el('div', 'kb-pre');
 
   const head = el('div', 'kb-pre__head');
   head.appendChild(el('h2', 'kb-h2', fixture.title));
@@ -66,10 +65,10 @@ export function showPreMatch(
 
   function teamCard(name: string, color: number, side: 'home' | 'away'): { el: HTMLElement; rows: HTMLElement } {
     const card = el('div', `kb-team kb-team--${side}`);
+    card.style.setProperty('--kit', hex(color));
+    card.style.setProperty('--on-kit', textOn(color));
     const th = el('div', 'kb-team__head');
-    const chip = el('span', 'kb-team__chip');
-    chip.style.background = hex(color);
-    th.append(chip, el('span', 'kb-team__name', name));
+    th.appendChild(el('span', 'kb-team__name', name));
     const rows = el('div', 'kb-team__rows');
     card.append(th, rows);
     return { el: card, rows };

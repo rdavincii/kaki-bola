@@ -39,19 +39,24 @@ export function clear(node: Element): void {
 /* Colour                                                              */
 /* ------------------------------------------------------------------ */
 
-export const INK = '#1b1a2e';
-export const CREAM = '#fff4dc';
+export const INK = '#17181c';
+export const CREAM = '#f6f4ee';
 
 export function hex(color: number): string {
   return '#' + (color & 0xffffff).toString(16).padStart(6, '0');
 }
 
-/** Ink on light colours, cream on dark ones. */
-export function textOn(color: number): string {
+/** How light a colour looks, 0 (black) to 255 (white). */
+export function brightness(color: number): number {
   const r = (color >> 16) & 255;
   const g = (color >> 8) & 255;
   const b = color & 255;
-  return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? INK : CREAM;
+  return (r * 299 + g * 587 + b * 114) / 1000;
+}
+
+/** Ink on light colours, cream on dark ones. */
+export function textOn(color: number): string {
+  return brightness(color) > 150 ? INK : CREAM;
 }
 
 /* ------------------------------------------------------------------ */

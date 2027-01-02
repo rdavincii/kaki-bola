@@ -308,11 +308,11 @@ export class Popups {
     const pen = p.pen;
     pen.clearRect(0, 0, POP_W, POP_H);
     let px = 60;
-    pen.font = `900 ${px}px Bungee, Rubik, system-ui, sans-serif`;
+    pen.font = `900 ${px}px 'Kaki Stencil', Rubik, system-ui, sans-serif`;
     const wide = pen.measureText(text).width;
     if (wide > POP_W - 28) {
       px = Math.floor((px * (POP_W - 28)) / wide);
-      pen.font = `900 ${px}px Bungee, Rubik, system-ui, sans-serif`;
+      pen.font = `900 ${px}px 'Kaki Stencil', Rubik, system-ui, sans-serif`;
     }
     pen.textAlign = 'center';
     pen.textBaseline = 'middle';

@@ -155,7 +155,7 @@ function faceTexture(kind: TargetKind, value: number): THREE.CanvasTexture | nul
   disc(35, tint);
   disc(c * TARGETS_CONFIG.bullseyeFrac + 2, ink);
   disc(c * TARGETS_CONFIG.bullseyeFrac, cream);
-  pen.font = `900 ${value >= 10 ? 24 : 28}px Bungee, Rubik, system-ui, sans-serif`;
+  pen.font = `900 ${value >= 10 ? 40 : 46}px 'Kaki Stencil', Rubik, system-ui, sans-serif`;
   pen.textAlign = 'center';
   pen.textBaseline = 'middle';
   pen.fillStyle = ink;

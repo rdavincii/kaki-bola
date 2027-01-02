@@ -24,6 +24,8 @@ export interface Shell {
   /** UI sound. Never throws, even when the audio module is not ready. */
   sfx(id: SfxId): void;
   toast(text: string, kind?: ToastKind, lead?: string): void;
+  /** Paint the interface in this kit colour. */
+  crew(color: number): void;
   /** Run `fn` every frame until the returned function is called. */
   tick(fn: (dt: number) => void): () => void;
   reducedMotion(): boolean;

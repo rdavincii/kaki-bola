@@ -93,6 +93,23 @@ of an anime film: cel-shaded people in front of richly detailed, believable back
 - **Final image**: linear HDR, ACES Filmic tone mapping, then a light anime grade that keeps
   the palette colours recognisable.
 
+- **Interface and courts (street)**: the owner asked for the feel of FIFA Street. Our own idea for
+  it: the interface is the painted wall behind the court. Nothing in it is copied from that game.
+  - Full screens are bare concrete (`.kb-wall`). What you read hangs on it as a pasted poster
+    (`.kb-poster`), what you press is a slab of paint with two corners cut off, big moments are a
+    roller stroke, special tricks a spray cloud. Only the thumb controls are round. Nothing glows.
+  - Yellow is for the one thing to press next. The player's kit colour (`--crew`) paints whatever is
+    picked, the GOAL band and the results. `--pick` and `--held` are the same colour, swapped for ink
+    or cream where a white or a black kit would not show. Set in `src/ui/index.ts`.
+  - Lettering: Kaki Stencil, our own typeface, for everything short; Rubik for sentences. The town's
+    shop signs keep Bungee. `python scripts/ui/font/build.py` draws the typeface and writes both the
+    font file and `src/data/lettering.ts`, the same letters as polygons for painting in the 3D world.
+    Needs Python with fontTools and brotli; playing and building the game do not.
+  - Concrete, wear, roller and spray are drawn on canvases at start (`src/ui/paint.ts`).
+  - Each court has its own floor paint and lettered boards (`src/match/paint.ts`,
+    `src/match/venues.ts`). Paint on the floor stays close to the colour of the floor: the ball and
+    the players win.
+
 All of it must stay readable at phone size: the ball, the players and the markers win over
 atmosphere every time.
 
@@ -128,6 +145,7 @@ Shared files to read (never edit):
 - `src/data/fixtures.ts`: every match. `src/data/skills.ts`: every taught skill.
 - `src/data/moves.ts`: every move and the thumb pattern that does it.
 - `src/data/rules.ts`: the ways to play a match. `src/data/style.ts`: what style points are given for.
+- `src/data/lettering.ts`: the stencil letters as polygons, for paint on walls and courts. Generated.
 - `src/match/types.ts`: the match simulation contract.
 - `src/main.ts`: how modules are wired and the flows that cross departments
   (`go`, `startFixture`, `finishMatch`, `startMinigame`, `finishMinigame`).

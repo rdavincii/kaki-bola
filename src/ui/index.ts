@@ -21,6 +21,7 @@
  * share one queue: a second call while one is open waits its turn, and each promise
  * resolves exactly once.
  */
+// The shop signs in the town are lettered in Bungee; the interface has its own stencil.
 import '@fontsource/bungee/latin-400.css';
 import '@fontsource/rubik/latin-400.css';
 import '@fontsource/rubik/latin-500.css';
@@ -50,9 +51,10 @@ import type {
 import { RECRUITS } from '../data/cast';
 import { MOVES } from '../data/moves';
 import { createControls } from './controls';
-import { el } from './dom';
+import { brightness, CREAM, el, hex, INK, textOn } from './dom';
 import { createFeedback } from './feedback';
 import { createHud } from './hud';
+import { paintTextures } from './paint';
 import { showCard } from './screens/card';
 import { showCreator } from './screens/creator';
 import { createDialogue } from './screens/dialogue';
@@ -69,10 +71,15 @@ function isTyping(target: EventTarget | null): boolean {
   return node.tagName === 'INPUT' || node.tagName === 'TEXTAREA' || node.isContentEditable;
 }
 
+/** A kit lighter than this does not show on paper, one darker than the second not on a black button. */
+const PAPER_TONE = 225;
+const TAR_TONE = 60;
+
 export function createUi(ctx: GameContext): UiApi {
   const host = document.getElementById('ui') ?? document.body;
   const root = el('div', 'kb');
   root.dataset.hud = 'none';
+  paintTextures(root);
 
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   // Touch devices only: a desktop window that is taller than wide can still be played with
@@ -108,6 +115,33 @@ export function createUi(ctx: GameContext): UiApi {
 
   const feedback = createFeedback();
 
+  let shownCrew = -1;
+  /** Swap one use of the crew's colour for ink or cream. null = the crew's colour after all. */
+  function paint(use: 'pick' | 'held', stand: string | null): void {
+    if (stand) {
+      root.style.setProperty(`--${use}`, stand);
+      root.style.setProperty(`--on-${use}`, stand === INK ? CREAM : INK);
+    } else {
+      root.style.removeProperty(`--${use}`);
+      root.style.removeProperty(`--on-${use}`);
+    }
+  }
+  function crew(color: number): void {
+    if (color === shownCrew) return;
+    shownCrew = color;
+    root.style.setProperty('--crew', hex(color));
+    root.style.setProperty('--on-crew', textOn(color));
+    const tone = brightness(color);
+    paint('pick', tone > PAPER_TONE ? INK : null);
+    paint('held', tone < TAR_TONE ? CREAM : null);
+  }
+  /** The kit the player wears in the save. */
+  function syncCrew(): void {
+    const kit = ctx.state.profile?.kitColor;
+    if (kit !== undefined) crew(kit);
+  }
+  syncCrew();
+
   const shell: Shell = {
     ctx,
     open(modal: Modal): void {
@@ -126,6 +160,7 @@ export function createUi(ctx: GameContext): UiApi {
     isOpen: (modal: Modal) => stack.includes(modal),
     sfx,
     toast: (text: string, kind?: ToastKind, lead?: string) => feedback.toast(text, kind, lead),
+    crew,
     tick(fn: (dt: number) => void): () => void {
       tickers.push(fn);
       return () => {
@@ -170,7 +205,7 @@ export function createUi(ctx: GameContext): UiApi {
 
   // Ask for the display font early so the title does not flash in a fallback face.
   try {
-    void document.fonts.load('1em Bungee');
+    void document.fonts.load("1em 'Kaki Stencil'");
     void document.fonts.load('700 1em Rubik');
   } catch {
     /* Font loading API missing: the fonts still load when first used. */
@@ -315,6 +350,7 @@ export function createUi(ctx: GameContext): UiApi {
     hud.refreshRoam();
   });
   ctx.events.on('state:changed', () => {
+    syncCrew();
     menu.invalidate();
     if (hudMode === 'roam') hud.refreshRoam();
   });

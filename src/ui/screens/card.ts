@@ -12,8 +12,7 @@ export function showCard(
   buttonLabel: string | undefined,
   finish: () => void,
 ): void {
-  const root = el('div', 'kb-modal kb-card');
-  root.appendChild(el('div', 'kb-bunting'));
+  const root = el('div', 'kb-modal kb-wall kb-card');
 
   const inner = el('div', 'kb-scroll kb-card__inner');
   inner.appendChild(el('h2', 'kb-card__title', title));

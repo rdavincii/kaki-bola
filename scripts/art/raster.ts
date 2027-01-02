@@ -40,6 +40,10 @@ export class Raster {
   private readonly color: Float32Array;
   private readonly depth: Float32Array;
   triangles = 0;
+  /** Fog of the mesh being drawn, and the camera range that turns depth back into metres. */
+  private fog: THREE.Fog | null = null;
+  private near = 0.1;
+  private far = 100;
   drawCalls = 0;
 
   constructor(w: number, h: number, supersample = 2) {
@@ -68,6 +72,8 @@ export class Raster {
     const X0 = vx * ss, Y0 = vy * ss, VW = vw * ss, VH = vh * ss;
     scene.updateMatrixWorld(true);
     camera.updateMatrixWorld(true);
+    this.near = (camera as THREE.PerspectiveCamera).near ?? 0.1;
+    this.far = (camera as THREE.PerspectiveCamera).far ?? 100;
     _vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const camPos = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld);
 
@@ -180,6 +186,7 @@ export class Raster {
     const skinned = (mesh as THREE.SkinnedMesh).isSkinnedMesh === true;
     const count = index ? index.count : pos.count;
     // Clip-space polygon scratch: up to 5 vertices of x, y, z, w, r, g, b, a.
+    this.fog = useFog ? fog : null;
     const poly = new Float64Array(8 * 6);
     const tmp = new Float64Array(8 * 6);
 
@@ -221,13 +228,6 @@ export class Raster {
         lr /= Math.PI; lg /= Math.PI; lb /= Math.PI;
       }
 
-      let fogF = 0;
-      if (useFog) {
-        const dist = (_v[0].distanceTo(camPos) + _v[1].distanceTo(camPos) + _v[2].distanceTo(camPos)) / 3;
-        const f = Math.min(1, Math.max(0, (dist - fog!.near) / (fog!.far - fog!.near)));
-        fogF = f * f * (3 - 2 * f);
-      }
-
       let n = 3;
       for (let k = 0; k < 3; k++) {
         const vi = index ? index.getX(t + k) : t + k;
@@ -238,9 +238,6 @@ export class Raster {
           if (colAttr.itemSize === 4) a *= colAttr.getW(vi);
         }
         r *= lr; g *= lg; b *= lb;
-        if (useFog) {
-          r += (fog!.color.r - r) * fogF; g += (fog!.color.g - g) * fogF; b += (fog!.color.b - b) * fogF;
-        }
         poly.set([_clip.x, _clip.y, _clip.z, _clip.w, r, g, b, a], k * 8);
       }
 
@@ -295,9 +292,16 @@ export class Raster {
         const z = w0 * v[a + 2] + w1 * v[b + 2] + w2 * v[c + 2];
         const i = y * this.W + x;
         if (z >= this.depth[i]) continue;
-        const r = w0 * v[a + 4] + w1 * v[b + 4] + w2 * v[c + 4];
-        const g = w0 * v[a + 5] + w1 * v[b + 5] + w2 * v[c + 5];
-        const bl = w0 * v[a + 6] + w1 * v[b + 6] + w2 * v[c + 6];
+        let r = w0 * v[a + 4] + w1 * v[b + 4] + w2 * v[c + 4];
+        let g = w0 * v[a + 5] + w1 * v[b + 5] + w2 * v[c + 5];
+        let bl = w0 * v[a + 6] + w1 * v[b + 6] + w2 * v[c + 6];
+        if (this.fog) {
+          const n = this.near, f = this.far;
+          const metres = (2 * f * n) / (f + n - z * (f - n));
+          const t = Math.min(1, Math.max(0, (metres - this.fog.near) / (this.fog.far - this.fog.near)));
+          const k = t * t * (3 - 2 * t);
+          r += (this.fog.color.r - r) * k; g += (this.fog.color.g - g) * k; bl += (this.fog.color.b - bl) * k;
+        }
         if (!transparent) {
           if (depthWrite) this.depth[i] = z;
           this.color[i * 3] = r;

@@ -44,8 +44,8 @@ export interface Menu {
 export function createMenu(shell: Shell, onChanged: () => void): Menu {
   const { ctx } = shell;
 
-  const root = el('div', 'kb-modal kb-scrim kb-menu');
-  const sheet = el('div', 'kb-sheet kb-menu__sheet');
+  const root = el('div', 'kb-modal kb-wall kb-menu');
+  const sheet = el('div', 'kb-menu__sheet');
   const head = el('div', 'kb-menu__head');
   const tabsEl = el('div', 'kb-tabs');
   tabsEl.setAttribute('role', 'tablist');
@@ -71,7 +71,10 @@ export function createMenu(shell: Shell, onChanged: () => void): Menu {
   closeBtn.setAttribute('aria-label', 'Close menu');
   closeBtn.appendChild(icon('close'));
   head.append(tabsEl, closeBtn);
-  sheet.append(el('div', 'kb-awning'), head, body);
+  // The paper stays put while the text on it scrolls.
+  const poster = el('div', 'kb-poster kb-menu__poster');
+  poster.appendChild(body);
+  sheet.append(head, poster);
   root.appendChild(sheet);
 
   const modal: Modal = {
