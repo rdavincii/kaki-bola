@@ -3,10 +3,11 @@
  * It re-reads the save state whenever 'state:changed' fires while it is open.
  * Ways out: the close button (or Escape on a keyboard).
  */
-import type { AttributeKey, ControlMode, MenuTab, Position, Quality } from '../../core/contracts';
+import type { AttributeKey, ControlMode, MenuTab, Position, Quality, SkillId } from '../../core/contracts';
 import { ATTRIBUTE_KEYS, ATTR_MAX, POSITIONS } from '../../core/contracts';
 import { CAST, RECRUITS, RECRUIT_IDS } from '../../data/cast';
-import { SKILLS, SKILL_IDS } from '../../data/skills';
+import { MOVES, MOVE_IDS } from '../../data/moves';
+import { SKILLS } from '../../data/skills';
 import {
   ATTR_LABEL,
   POSITION_BLURB,
@@ -19,6 +20,7 @@ import {
   icon,
   overall,
 } from '../dom';
+import { patternIcon } from '../guide';
 import type { Modal, Shell } from '../shell';
 
 const TABS: { id: MenuTab; label: string }[] = [
@@ -313,40 +315,55 @@ export function createMenu(shell: Shell, onChanged: () => void): Menu {
     const st = ctx.state;
     const wrap = el('div', 'kb-skillswrap');
     wrap.appendChild(
-      el('p', 'kb-lede', 'One skill move rides on the Skill button in a match. Equip the one you want.'),
+      el(
+        'p',
+        'kb-lede',
+        'Draw a pattern on the SKILL MOVE stick in a match. Every move you know is ready, and you can chain them. Up is the way you are running.',
+      ),
     );
     const grid = el('div', 'kb-skills');
-    for (const id of SKILL_IDS) {
-      const def = SKILLS[id];
-      const unlocked = st.unlockedSkills.includes(id);
-      const equipped = st.equippedSkill === id;
+    for (const moveId of MOVE_IDS) {
+      const move = MOVES[moveId];
+      const id = moveId in SKILLS ? (moveId as SkillId) : null;
+      const unlocked = id === null || st.unlockedSkills.includes(id);
+      // A plain tap on the stick does one favourite; shots are swipes, so they cannot be it.
+      const equipped = id !== null && move.on === 'stick' && st.equippedSkill === id;
       const card = el(
         'div',
         `kb-skill ${unlocked ? 'is-unlocked' : 'is-locked'}${equipped ? ' is-equipped' : ''}`,
       );
       const top = el('div', 'kb-skill__top');
       top.append(
-        el('span', 'kb-skill__name', def.name),
-        el('span', `kb-tag kb-tag--${def.kind}`, def.kind === 'shot' ? 'Shot' : 'Dribble'),
+        el('span', 'kb-skill__name', move.name),
+        el(
+          'span',
+          `kb-tag kb-tag--${move.on === 'shoot' ? 'shot' : 'dribble'}`,
+          move.on === 'shoot' ? 'Shot' : id === null ? 'Basic' : 'Dribble',
+        ),
       );
       card.appendChild(top);
-      card.appendChild(el('p', 'kb-skill__desc', def.desc));
-      card.appendChild(el('p', 'kb-skill__meta', `Ready again after ${def.cooldown} seconds.`));
+      const how = el('div', 'kb-skill__how');
+      how.append(patternIcon(moveId), el('span', undefined, move.how));
+      card.appendChild(how);
+      card.appendChild(el('p', 'kb-skill__desc', move.desc));
 
       const foot = el('div', 'kb-skill__foot');
-      if (unlocked && equipped) {
+      if (id === null || (unlocked && move.on === 'shoot')) {
+        foot.hidden = true;
+      } else if (unlocked && equipped) {
         const on = el('span', 'kb-skill__state');
-        on.append(icon('check'), el('span', undefined, 'Equipped'));
+        on.append(icon('check'), el('span', undefined, 'On a plain tap'));
         foot.appendChild(on);
       } else if (unlocked) {
         foot.appendChild(
-          btn('kb-btn kb-btn--small', 'Equip', () => {
+          btn('kb-btn kb-btn--small', 'Put on tap', () => {
             shell.safe(() => ctx.progression.equipSkill(id), undefined);
             shell.sfx('ui_confirm');
             touched();
           }),
         );
       } else {
+        const def = SKILLS[id];
         const teacher = CAST[def.teacherId]?.name ?? 'Someone in town';
         const ready = shell.safe(() => ctx.progression.canLearnSkill(id), st.level >= def.levelReq);
         const lock = el('span', `kb-skill__lock${ready ? ' is-ready' : ''}`);

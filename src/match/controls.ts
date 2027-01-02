@@ -5,14 +5,25 @@
  * drive (sim.humanIntent), decides who that is in each control mode, and keeps the
  * on-screen buttons labelled for what they will do right now.
  *
- *   With the ball     Pass = pass to the teammate the stick points at
- *                     Shoot = hold to charge, release to shoot; the stick picks the corner
- *                     Skill = the driven player's first skill move
- *   Without the ball  Shoot = tackle
- *                     Pass = call for the ball ('player' mode) or switch player ('team' mode)
+ * The layout is the classic one of mobile football games: a stick on the left, and SPRINT,
+ * PASS, SHOOT and a SKILL MOVE stick under the right thumb.
+ *
+ *   With the ball     Pass    tap = pass to the teammate the stick points at
+ *                             swipe up = through ball into the space ahead of them
+ *                     Shoot   hold to charge, release to shoot; the stick picks the corner
+ *                             swipe up = chip shot, or a lob to a teammate when far from goal
+ *                             swipe sideways = curve shot, swipe down = power shot (once learned)
+ *                     Skill   draw a pattern and let go (src/data/moves.ts); a plain tap = the
+ *                             favourite move. Every known move is there, each with its own cooldown
+ *   Without the ball  Shoot   tackle
+ *                     Pass    call for the ball ('player' mode) or switch player ('team' mode)
+ *                     Skill   held = pressure: run at the ball without steering
  *   Sprint            held = sprint
  */
-import type { ButtonConfig, ControlMode, GameContext, MatchHud, SkillId } from '../core/contracts';
+import type { ButtonConfig, ControlMode, GameContext, MatchHud, MoveId, SwipeDir } from '../core/contracts';
+import { CAST } from '../data/cast';
+import { MOVES, MOVE_IDS, isBasicMove, readPattern } from '../data/moves';
+import type { MoveSide } from '../data/moves';
 import { SKILLS } from '../data/skills';
 import type { MatchSim, SimPlayer } from './sim';
 
@@ -29,13 +40,20 @@ export const CONTROLS = {
   PASS_STICK_MIN: 0.25,
   /** A press the player cannot act on yet (still locked in a kick) is kept this long. */
   BUFFER_TIME: 0.22,
+  /** ...and a skill move a little longer, so one can be drawn while the last is still going. */
+  MOVE_BUFFER_TIME: 0.6,
+  /** Swipe up on Shoot: a chip from this close to goal, a lob to a teammate from further out. */
+  CHIP_RANGE: 8.5,
+  /** Pressure runs at the spot this far on the goal side of a ball an opponent has. */
+  PRESS_GOAL_SIDE: 0.35,
+  /** How long the name of a move stays above the buttons. */
+  NOTE_TIME: 1.3,
   /** 'team' mode: switch to a teammate only when they are this much nearer the ball, for this long. */
   SWITCH_MARGIN: 2.2,
   SWITCH_DELAY: 0.3,
   /** ...and not for this long after a manual switch. */
   SWITCH_HOLD: 1.6,
-  /** Steps of the cooldown sweep and the charge bar (fewer UI updates). */
-  COOLDOWN_STEPS: 24,
+  /** Steps of the charge bar (fewer UI updates). */
   CHARGE_STEPS: 24,
 } as const;
 
@@ -66,7 +84,6 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
 
   const mine: SimPlayer[] = players.filter((p) => p.team === 0);
   const userIndex = Math.max(0, players.findIndex((p) => p.isUser));
-  const anySkill = mode === 'player' ? players[userIndex].skills.length > 0 : mine.some((p) => p.skills.length > 0);
 
   let controlled = userIndex;
   let passTarget = -1;
@@ -77,12 +94,25 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
   let switchHold = 0;
   let nearerFor = 0;
   let buttonKey = -1;
+  /** Pass is held with the ball: a release passes, a swipe up plays it through. */
+  let passArmed = false;
+  /** The skill stick went down while on the ball: its pattern counts. */
+  let drawing = false;
+  let drawn = -1;
+  let noteFor = 0;
+  let noteShown = false;
+  let bufferTime: number = CONTROLS.BUFFER_TIME;
+  const read: { side: MoveSide } = { side: 0 };
 
   // Reused action objects: a button press allocates nothing.
-  const passAction: { type: 'pass'; targetId: string | null } = { type: 'pass', targetId: null };
-  const shootAction: { type: 'shoot'; power: number; aimZ: number } = { type: 'shoot', power: 0, aimZ: 0 };
+  const passAction: { type: 'pass'; targetId: string | null; style: 'ground' | 'through' | 'lob' } = {
+    type: 'pass',
+    targetId: null,
+    style: 'ground',
+  };
+  const shootAction: { type: 'shoot'; power: number; aimZ: number; chip: boolean } = { type: 'shoot', power: 0, aimZ: 0, chip: false };
   const tackleAction: { type: 'tackle' } = { type: 'tackle' };
-  const skillAction: { type: 'skill'; id: SkillId } = { type: 'skill', id: 'stepover' };
+  const skillAction: { type: 'skill'; id: MoveId; side: MoveSide } = { type: 'skill', id: 'lanechange', side: 0 };
   const chargeHud: Partial<MatchHud> = { charge: 0 };
 
   sim.setHuman(controlled);
@@ -95,11 +125,111 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
     charging = false;
     charge = 0;
     nearerFor = 0;
+    passArmed = false;
+    drawing = false;
   }
 
-  function queue(action: NonNullable<typeof intent.action>): void {
+  function queue(action: NonNullable<typeof intent.action>, keep: number = CONTROLS.BUFFER_TIME): void {
     intent.action = action;
     actionAge = 0;
+    bufferTime = keep;
+  }
+
+  function pass(style: 'ground' | 'through' | 'lob'): void {
+    passAction.targetId = passTarget >= 0 ? players[passTarget].id : null;
+    passAction.style = style;
+    queue(passAction);
+  }
+
+  /* ---------------- skill moves ---------------- */
+
+  function note(text: string, ok: boolean): void {
+    noteShown = true;
+    noteFor = CONTROLS.NOTE_TIME;
+    ctx.ui.configureButtons({ skill: { note: { text, ok } } });
+  }
+
+  function clearNote(): void {
+    if (!noteShown) return;
+    noteShown = false;
+    noteFor = 0;
+    ctx.ui.configureButtons({ skill: { note: null } });
+  }
+
+  function knows(me: SimPlayer, id: MoveId): boolean {
+    return isBasicMove(id) || me.skills.includes(id);
+  }
+
+  /** Say what stands in the way of a move, or its name. True when it can be done now. */
+  function announce(me: SimPlayer, id: MoveId): boolean {
+    const name = MOVES[id].name;
+    if (!knows(me, id)) {
+      const teacher = isBasicMove(id) ? undefined : CAST[SKILLS[id].teacherId]?.name;
+      note(me.isUser && teacher ? `${name}: learn it from ${teacher}` : `${me.name} does not know the ${name}`, false);
+      return false;
+    }
+    const wait = me.moveCooldown[MOVE_IDS.indexOf(id)];
+    // A move that is nearly ready is let through: the press is kept until it is.
+    if (wait > CONTROLS.MOVE_BUFFER_TIME) {
+      note(`${name}: ready in ${Math.ceil(wait)}`, false);
+      return false;
+    }
+    note(name, true);
+    return true;
+  }
+
+  function doMove(me: SimPlayer, id: MoveId, side: MoveSide): boolean {
+    if (!announce(me, id)) return false;
+    skillAction.id = id;
+    skillAction.side = side;
+    queue(skillAction, CONTROLS.MOVE_BUFFER_TIME);
+    return true;
+  }
+
+  /** A tap on the skill stick: the favourite stick move, or a hop away from the nearest opponent. */
+  function tapMove(me: SimPlayer): void {
+    for (const id of me.skills) {
+      if (MOVES[id].on === 'stick' && me.moveCooldown[MOVE_IDS.indexOf(id)] <= 0) {
+        doMove(me, id, 0);
+        return;
+      }
+    }
+    let side: MoveSide = 1;
+    let nearest = Infinity;
+    for (const q of players) {
+      if (q.team === 0) continue;
+      const dx = q.x - me.x;
+      const dz = q.z - me.z;
+      const d = hyp(dx, dz);
+      if (d >= nearest) continue;
+      nearest = d;
+      // Right of the facing (x, z) is (-z, x).
+      side = -dx * Math.cos(me.facing) + dz * Math.sin(me.facing) > 0 ? -1 : 1;
+    }
+    doMove(me, 'lanechange', side);
+  }
+
+  /** Pressure: where to run to close the ball down. */
+  function pressTarget(): void {
+    const me = players[controlled];
+    let tx = ball.x + ball.vx * 0.2;
+    let tz = ball.z + ball.vz * 0.2;
+    if (ball.owner >= 0) {
+      const ownX = -world.attackSign[0] * pitch.halfLength;
+      const d = Math.max(0.5, hyp(ownX - tx, tz));
+      tx += ((ownX - tx) / d) * CONTROLS.PRESS_GOAL_SIDE;
+      tz += (-tz / d) * CONTROLS.PRESS_GOAL_SIDE;
+    }
+    const dx = tx - me.x;
+    const dz = tz - me.z;
+    const d = hyp(dx, dz);
+    if (d < 0.05) {
+      intent.moveX = 0;
+      intent.moveZ = 0;
+      return;
+    }
+    intent.moveX = dx / d;
+    intent.moveZ = dz / d;
   }
 
   function reportCharge(): void {
@@ -245,15 +375,29 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
     return bestZ;
   }
 
+  /** A swipe on Shoot. False when that shot is not available: the charge goes on. */
+  function swipeShot(me: SimPlayer, dir: SwipeDir, sz: number): boolean {
+    if (dir === 'up') {
+      const goalX = world.attackSign[0] * pitch.halfLength;
+      if (passTarget >= 0 && hyp(goalX - me.x, me.z) > CONTROLS.CHIP_RANGE) {
+        note('Lob', true);
+        pass('lob');
+      } else {
+        note('Chip shot', true);
+        shootAction.power = 0.5;
+        shootAction.aimZ = chooseAim(me, sz);
+        shootAction.chip = true;
+        queue(shootAction);
+      }
+      return true;
+    }
+    return doMove(me, dir === 'down' ? 'powershot' : 'curveshot', 0);
+  }
+
   function pushButtons(force: boolean): void {
     const me = players[controlled];
     const hasBall = me.hasBall;
-    const skillId: SkillId | null = me.skills.length > 0 ? me.skills[0] : null;
-    const total = skillId ? SKILLS[skillId].cooldown : 1;
-    const cooldown = skillId ? Math.ceil(clamp01(me.skillCooldown / total) * CONTROLS.COOLDOWN_STEPS) : 0;
-    const skillReady = skillId !== null && hasBall && cooldown === 0;
-    // The skill is fixed per player, so the player index stands for it in the key.
-    const key = (((controlled * 2 + (hasBall ? 1 : 0)) * 64 + cooldown) * 2 + (skillReady ? 1 : 0)) * 2 + (me.winded ? 1 : 0);
+    const key = (controlled * 2 + (hasBall ? 1 : 0)) * 2 + (me.winded ? 1 : 0);
     if (!force && key === buttonKey) return;
     buttonKey = key;
     const cfg: ButtonConfig = {
@@ -263,12 +407,7 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
         enabled: hasBall || mine.length > 1,
       },
       shoot: { label: hasBall ? 'Shoot' : 'Tackle', visible: true, enabled: true },
-      skill: {
-        label: skillId ? SKILLS[skillId].name : 'Skill',
-        visible: anySkill,
-        enabled: skillReady,
-        cooldown: cooldown / CONTROLS.COOLDOWN_STEPS,
-      },
+      skill: { label: hasBall ? 'Skill move' : 'Pressure', visible: true, enabled: true, stick: hasBall },
       sprint: { label: 'Sprint', visible: true, enabled: !me.winded },
     };
     ctx.ui.configureButtons(cfg);
@@ -293,7 +432,10 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
         intent.action = null;
         charging = false;
         charge = 0;
+        passArmed = false;
+        drawing = false;
         passTarget = -1;
+        clearNote();
         reportCharge();
         pushButtons(false);
         return;
@@ -311,23 +453,32 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
 
       if (intent.action !== null) {
         actionAge += dt;
-        if (actionAge > CONTROLS.BUFFER_TIME) intent.action = null;
+        if (actionAge > bufferTime) intent.action = null;
       }
 
       passTarget = me.hasBall ? choosePassTarget(me, sx, sz) : -1;
 
-      const pass = input.button('pass');
+      const passBtn = input.button('pass');
       const shoot = input.button('shoot');
       const skill = input.button('skill');
 
-      if (pass.pressed) {
+      if (!me.hasBall) passArmed = false;
+      if (passBtn.pressed) {
         if (me.hasBall) {
-          passAction.targetId = passTarget >= 0 ? players[passTarget].id : null;
-          queue(passAction);
+          passArmed = true;
         } else if (mode === 'player') {
           sim.callForBall(controlled);
         } else {
           manualSwitch();
+        }
+      }
+      if (passArmed) {
+        if (passBtn.swipe === 'up') {
+          pass('through');
+          passArmed = false;
+        } else if (!passBtn.pressed && (passBtn.released || !passBtn.down)) {
+          pass('ground');
+          passArmed = false;
         }
       }
 
@@ -338,10 +489,14 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
         }
         if (charging) {
           charge = clamp01(shoot.heldTime / CONTROLS.CHARGE_TIME);
-          // Released (a tap shorter than a frame reports its release on the next frame).
-          if (!shoot.pressed && (shoot.released || !shoot.down)) {
+          if (shoot.swipe !== null && swipeShot(me, shoot.swipe, sz)) {
+            charging = false;
+            charge = 0;
+          } else if (!shoot.pressed && (shoot.released || !shoot.down)) {
+            // Released (a tap shorter than a frame reports its release on the next frame).
             shootAction.power = CONTROLS.TAP_POWER + (1 - CONTROLS.TAP_POWER) * charge;
             shootAction.aimZ = chooseAim(me, sz);
+            shootAction.chip = false;
             queue(shootAction);
             charging = false;
             charge = 0;
@@ -354,9 +509,31 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
         if (shoot.pressed) queue(tackleAction);
       }
 
-      if (skill.pressed && me.hasBall && me.skills.length > 0) {
-        skillAction.id = me.skills[0];
-        queue(skillAction);
+      if (skill.pressed) {
+        drawing = me.hasBall;
+        drawn = 0;
+      }
+      if (drawing) {
+        const pattern = input.skillPattern;
+        if (!me.hasBall) {
+          drawing = false;
+        } else if (!skill.pressed && (skill.released || !skill.down)) {
+          drawing = false;
+          const id = readPattern(pattern, read);
+          if (id === null) tapMove(me);
+          else doMove(me, id, read.side);
+        } else if (pattern.count !== drawn) {
+          // Name the move while it is being drawn.
+          drawn = pattern.count;
+          const id = readPattern(pattern, read);
+          if (id !== null) announce(me, id);
+        }
+      } else if (skill.down && !me.hasBall) {
+        pressTarget();
+      }
+      if (noteFor > 0 && !drawing) {
+        noteFor -= dt;
+        if (noteFor <= 0) clearNote();
       }
 
       reportCharge();
@@ -376,7 +553,7 @@ export function createMatchControls(ctx: GameContext, sim: MatchSim, mode: Contr
       ctx.ui.configureButtons({
         pass: { label: 'Pass', visible: true, enabled: true, cooldown: 0 },
         shoot: { label: 'Shoot', visible: true, enabled: true, cooldown: 0 },
-        skill: { label: 'Skill', visible: true, enabled: true, cooldown: 0 },
+        skill: { label: 'Skill move', visible: true, enabled: true, cooldown: 0, stick: true, note: null },
         sprint: { label: 'Sprint', visible: true, enabled: true, cooldown: 0 },
       });
       chargeHud.charge = 0;

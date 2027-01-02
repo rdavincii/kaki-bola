@@ -1,8 +1,10 @@
 /**
  * Pause menu for matches and minigames.
+ * Controls shows how every button and skill pattern works.
  * Ways out: Resume, or Forfeit / Quit after a confirm (which tells the scene to end).
  */
 import { btn, clear, el } from '../dom';
+import { buildGuide } from '../guide';
 import type { Modal, Shell } from '../shell';
 
 export type PauseKind = 'match' | 'minigame';
@@ -19,12 +21,14 @@ export function createPause(shell: Shell): Pause {
   sheet.appendChild(el('div', 'kb-awning'));
   const title = el('h2', 'kb-h2 kb-pause__title', 'Paused');
   const note = el('p', 'kb-pause__note');
+  const guide = el('div', 'kb-pause__guide');
   const actions = el('div', 'kb-pause__actions');
-  sheet.append(title, note, actions);
+  sheet.append(title, note, guide, actions);
   root.appendChild(sheet);
 
   let kind: PauseKind = 'match';
   let confirming = false;
+  let reading = false;
 
   const modal: Modal = { el: root, onPrimary: resume, onBack: back };
 
@@ -35,9 +39,10 @@ export function createPause(shell: Shell): Pause {
   }
 
   function back(): void {
-    if (confirming) {
+    if (confirming || reading) {
       shell.sfx('ui_back');
       confirming = false;
+      reading = false;
       render();
     } else {
       resume();
@@ -54,6 +59,15 @@ export function createPause(shell: Shell): Pause {
 
   function render(): void {
     clear(actions);
+    clear(guide);
+    sheet.classList.toggle('is-wide', reading);
+    if (reading) {
+      title.textContent = 'Controls';
+      note.hidden = true;
+      guide.appendChild(buildGuide(shell.ctx));
+      actions.append(btn('kb-btn kb-btn--big', 'Back', back));
+      return;
+    }
     const leaveWord = kind === 'match' ? 'Forfeit' : 'Quit';
     if (confirming) {
       title.textContent = kind === 'match' ? 'Forfeit the match?' : 'Quit this round?';
@@ -70,6 +84,15 @@ export function createPause(shell: Shell): Pause {
     note.hidden = true;
     actions.append(
       btn('kb-btn kb-btn--big', 'Resume', resume),
+      ...(kind === 'match'
+        ? [
+            btn('kb-btn kb-btn--plain', 'Controls', () => {
+              shell.sfx('ui_tap');
+              reading = true;
+              render();
+            }),
+          ]
+        : []),
       btn('kb-btn kb-btn--plain', leaveWord, () => {
         shell.sfx('ui_tap');
         confirming = true;
@@ -83,6 +106,7 @@ export function createPause(shell: Shell): Pause {
       if (shell.isOpen(modal)) return;
       kind = nextKind;
       confirming = false;
+      reading = false;
       render();
       shell.sfx('ui_tap');
       shell.open(modal);

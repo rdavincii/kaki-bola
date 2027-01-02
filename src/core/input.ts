@@ -1,10 +1,13 @@
 /**
  * Unified input. Touch controls (UI department) feed it through setMove / setButton / addLook.
  * The keyboard is wired here for desktop testing:
- *   move WASD or arrows · pass J · shoot K or Space · skill L · sprint Shift
+ *   move WASD or arrows · pass J · shoot K or Space · sprint Shift
+ *   skill moves: hold L, draw the pattern with the move keys, let go of L
+ *   swipes: through ball U · chip or lob I · curve shot O · power shot P
  *   interact F or Enter · camera Q / E
  */
-import type { ButtonId, ButtonState, InputApi } from './contracts';
+import type { ButtonId, ButtonState, InputApi, SwipeDir } from './contracts';
+import { createPatternReader } from './gesture';
 
 const BUTTON_IDS: ButtonId[] = ['pass', 'shoot', 'skill', 'sprint', 'interact'];
 
@@ -19,6 +22,14 @@ const KEY_TO_BUTTON: Record<string, ButtonId> = {
   Enter: 'interact',
 };
 
+/** One key for a press and a swipe on a button. */
+const KEY_TO_SWIPE: Record<string, [ButtonId, SwipeDir]> = {
+  KeyU: ['pass', 'up'],
+  KeyI: ['shoot', 'up'],
+  KeyO: ['shoot', 'right'],
+  KeyP: ['shoot', 'down'],
+};
+
 const KEY_LOOK_SPEED = 2.2; // radians per second
 
 interface Button extends ButtonState {
@@ -26,6 +37,7 @@ interface Button extends ButtonState {
   keys: number;
   queuedPress: boolean;
   queuedRelease: boolean;
+  queuedSwipe: SwipeDir | null;
 }
 
 export interface InputImpl extends InputApi {
@@ -51,6 +63,8 @@ export function createInput(): InputImpl {
       keys: 0,
       queuedPress: false,
       queuedRelease: false,
+      swipe: null,
+      queuedSwipe: null,
     };
   }
 
@@ -63,8 +77,24 @@ export function createInput(): InputImpl {
   let moveY = 0;
   let lookX = 0;
 
+  const pattern = createPatternReader();
+  /** The move keys draw a skill pattern while L is held; the player keeps running as before. */
+  let keysDraw = false;
+  let heldX = 0;
+  let heldY = 0;
+
   function press(b: Button): void {
-    if (!b.touch && b.keys === 0) b.queuedPress = true;
+    if (b.touch || b.keys > 0) return;
+    b.queuedPress = true;
+    b.queuedSwipe = null;
+    if (b === buttons.skill) pattern.begin();
+  }
+
+  function keyX(): number {
+    return (held.has('KeyD') || held.has('ArrowRight') ? 1 : 0) - (held.has('KeyA') || held.has('ArrowLeft') ? 1 : 0);
+  }
+  function keyY(): number {
+    return (held.has('KeyW') || held.has('ArrowUp') ? 1 : 0) - (held.has('KeyS') || held.has('ArrowDown') ? 1 : 0);
   }
   function release(b: Button): void {
     if (!b.touch && b.keys === 0) b.queuedRelease = true;
@@ -74,28 +104,42 @@ export function createInput(): InputImpl {
     if (isTyping(e.target)) return;
     if (e.repeat) return;
     held.add(e.code);
-    const id = KEY_TO_BUTTON[e.code];
+    const swipe = KEY_TO_SWIPE[e.code];
+    const id = swipe ? swipe[0] : KEY_TO_BUTTON[e.code];
     if (id) {
       const b = buttons[id];
+      if (id === 'skill' && !b.touch && b.keys === 0) {
+        keysDraw = true;
+        heldX = keyX();
+        heldY = keyY();
+      }
       press(b);
       b.keys++;
+      if (swipe) b.queuedSwipe = swipe[1];
       e.preventDefault();
+    } else if (keysDraw) {
+      pattern.add(keyX(), keyY());
     }
     if (e.code.startsWith('Arrow')) e.preventDefault();
   });
 
   window.addEventListener('keyup', (e) => {
     held.delete(e.code);
-    const id = KEY_TO_BUTTON[e.code];
+    const id = KEY_TO_SWIPE[e.code]?.[0] ?? KEY_TO_BUTTON[e.code];
     if (id) {
       const b = buttons[id];
       b.keys = Math.max(0, b.keys - 1);
       release(b);
+      if (id === 'skill' && b.keys === 0) keysDraw = false;
+    } else if (keysDraw) {
+      // Letting go of one key of a diagonal is not a new direction; letting go of all is the centre.
+      if (keyX() === 0 && keyY() === 0) pattern.add(0, 0);
     }
   });
 
   window.addEventListener('blur', () => {
     held.clear();
+    keysDraw = false;
     for (const id of BUTTON_IDS) {
       const b = buttons[id];
       if (b.keys > 0) {
@@ -119,6 +163,7 @@ export function createInput(): InputImpl {
     button(id: ButtonId): ButtonState {
       return buttons[id];
     },
+    skillPattern: pattern,
 
     setMove(x: number, y: number): void {
       touchX = Number.isFinite(x) ? x : 0;
@@ -137,20 +182,21 @@ export function createInput(): InputImpl {
       }
     },
 
+    setSwipe(id: ButtonId, dir: SwipeDir): void {
+      if (buttons[id].touch) buttons[id].queuedSwipe = dir;
+    },
+
+    moveSkillStick(x: number, y: number): void {
+      if (buttons.skill.touch && Number.isFinite(x) && Number.isFinite(y)) pattern.add(x, y);
+    },
+
     addLook(radians: number): void {
       if (Number.isFinite(radians)) lookQueued += radians;
     },
 
     beginFrame(dt: number): void {
-      let kx = 0;
-      let ky = 0;
-      if (held.has('KeyA') || held.has('ArrowLeft')) kx -= 1;
-      if (held.has('KeyD') || held.has('ArrowRight')) kx += 1;
-      if (held.has('KeyW') || held.has('ArrowUp')) ky += 1;
-      if (held.has('KeyS') || held.has('ArrowDown')) ky -= 1;
-
-      let x = touchX + kx;
-      let y = touchY + ky;
+      let x = touchX + (keysDraw ? heldX : keyX());
+      let y = touchY + (keysDraw ? heldY : keyY());
       const len = Math.hypot(x, y);
       if (len > 1) {
         x /= len;
@@ -170,6 +216,8 @@ export function createInput(): InputImpl {
         b.down = b.touch || b.keys > 0;
         b.pressed = b.queuedPress;
         b.queuedPress = false;
+        b.swipe = b.queuedSwipe;
+        b.queuedSwipe = null;
         if (b.pressed) b.heldTime = 0;
         else if (b.down) b.heldTime += dt;
 

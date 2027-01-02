@@ -50,6 +50,12 @@ class FakeNode {
   scrollTop = 0;
   offsetWidth = 0;
   captured = new Set<number>();
+  /** Centre and size of the box, where a test needs one. */
+  box = { x: 0, y: 0, size: 0 };
+  getBoundingClientRect(): { left: number; top: number; width: number; height: number } {
+    const { x, y, size } = this.box;
+    return { left: x - size / 2, top: y - size / 2, width: size, height: size };
+  }
   [key: string]: any;
 
   constructor(tag: string) {
@@ -268,6 +274,7 @@ const events = {
 };
 
 const inputLog: string[] = [];
+const stickLog: [number, number][] = [];
 let move = { x: 0, y: 0 };
 let look = 0;
 const input = {
@@ -280,6 +287,12 @@ const input = {
   },
   setButton(id: string, down: boolean) {
     inputLog.push(`${id}:${down ? 'down' : 'up'}`);
+  },
+  setSwipe(id: string, dir: string) {
+    inputLog.push(`${id}:swipe:${dir}`);
+  },
+  moveSkillStick(x: number, y: number) {
+    stickLog.push([x, y]);
   },
   addLook(r: number) {
     look += r;
@@ -475,6 +488,39 @@ async function run(): Promise<void> {
   check('pointercancel releases the button', inputLog.at(-1) === 'sprint:up' && !sprint.classList.contains('is-down'));
   fire(lookZone, 'pointerup', { pointerId: 9 });
 
+  /* match controls: swipes, the slide from Pass to Sprint, the skill stick */
+  ui.showHud('match');
+  ui.update(1 / 60);
+  check('a match shows Pass, Shoot, Skill move and Sprint', visible('pass') && visible('shoot') && visible('skill') && visible('sprint') && !visible('interact'));
+  const shootBtn = byClass('kb-pbtn--shoot')[0];
+  const passBtn = byClass('kb-pbtn--pass')[0];
+  const skillBtn = byClass('kb-pbtn--skill')[0];
+  fire(shootBtn, 'pointerdown', { pointerId: 21, clientX: 700, clientY: 200, timeStamp: 0 });
+  fire(shootBtn, 'pointermove', { pointerId: 21, clientX: 702, clientY: 165, timeStamp: 60 });
+  check('swipe up on Shoot', inputLog.at(-1) === 'shoot:swipe:up', inputLog.at(-1));
+  fire(shootBtn, 'pointerup', { pointerId: 21 });
+  fire(shootBtn, 'pointerdown', { pointerId: 21, clientX: 700, clientY: 200, timeStamp: 1000 });
+  for (let i = 1; i <= 20; i++) fire(shootBtn, 'pointermove', { pointerId: 21, clientX: 700, clientY: 200 - i * 2, timeStamp: 1000 + i * 100 });
+  check('a slow drift while charging is not a swipe', inputLog.at(-1) === 'shoot:down', inputLog.at(-1));
+  fire(shootBtn, 'pointerup', { pointerId: 21 });
+  sprint.box = { x: 760, y: 320, size: 74 };
+  fire(passBtn, 'pointerdown', { pointerId: 22, clientX: 690, clientY: 330, timeStamp: 0 });
+  fire(passBtn, 'pointermove', { pointerId: 22, clientX: 745, clientY: 325, timeStamp: 80 });
+  check('sliding from Pass to Sprint passes, then runs', inputLog.slice(-3).join() === 'pass:down,pass:up,sprint:down', inputLog.slice(-3).join());
+  fire(sprint, 'pointerup', { pointerId: 22 });
+  check('...and lets go of Sprint', inputLog.at(-1) === 'sprint:up');
+  fire(skillBtn, 'pointerdown', { pointerId: 23, clientX: 700, clientY: 260, timeStamp: 0 });
+  fire(skillBtn, 'pointermove', { pointerId: 23, clientX: 700, clientY: 200, timeStamp: 40 });
+  check('the skill stick reports up', stickLog.at(-1)![1] > 0.99, JSON.stringify(stickLog.at(-1)));
+  fire(skillBtn, 'pointermove', { pointerId: 23, clientX: 700, clientY: 245, timeStamp: 80 });
+  check('...and turning back is a short way', stickLog.at(-1)![1] < -0.5, JSON.stringify(stickLog.at(-1)));
+  fire(skillBtn, 'pointerup', { pointerId: 23 });
+  ui.configureButtons({ skill: { note: { text: 'Roulette', ok: true } } });
+  check('the move note shows', byClass('kb-note')[0].classList.contains('is-on') && byClass('kb-note')[0].textContent === 'Roulette');
+  ui.configureButtons({ skill: { note: null } });
+  ui.showHud('roam');
+  ui.update(1 / 60);
+
   /* XP and level-up toasts in roam */
   events.emit('xp:gained', { amount: 40, reason: 'Found an old football' });
   events.emit('level:up', { level: 2, points: 3 });
@@ -487,8 +533,9 @@ async function run(): Promise<void> {
   /* menu */
   click(byClass('kb-iconbtn--menu')[0]);
   check('menu button opens the menu', ui.isBlocking() === true && byClass('kb-menu').length === 1);
+  const logged = inputLog.length;
   fire(sprint, 'pointerdown', { pointerId: 11 });
-  check('controls are dead while a modal is open', inputLog.at(-1) === 'sprint:up');
+  check('controls are dead while a modal is open', inputLog.length === logged);
   check('player tab lists six attributes', byClass('kb-attr').length === 6);
   const paceBefore = state.attributes.pace;
   click(byClass('kb-plus')[0]);
@@ -502,11 +549,11 @@ async function run(): Promise<void> {
   ui.update(1 / 60);
   check('retraining goes through progression', state.profile!.position === 'playmaker');
   click(button('Skills'));
-  check('skills tab shows all five', byClass('kb-skill').length === 5 && byClass('kb-skill').filter((s) => s.classList.contains('is-locked')).length === 3);
+  check('skills tab shows all eight moves', byClass('kb-skill').length === 8 && byClass('kb-skill').filter((s) => s.classList.contains('is-locked')).length === 3);
   check('a locked skill names its teacher and level', byClass('kb-skill__lock')[0].textContent.includes('Abang Joe') || byClass('kb-skill__lock')[0].textContent.includes('Ijat'), byClass('kb-skill__lock')[0].textContent);
-  click(button('Equip'));
+  click(button('Put on tap'));
   ui.update(1 / 60);
-  check('equip goes through progression', state.equippedSkill === 'roulette');
+  check('choosing the tap move goes through progression', state.equippedSkill === 'roulette');
   click(button('Squad'));
   check('squad shows recruits and one open place', byClass('kb-mate').length === 4 && byClass('kb-mate--open').length === 1);
   click(button('Start'));
@@ -613,7 +660,7 @@ async function run(): Promise<void> {
   ui.update(1 / 60);
   check('minigame HUD', byClass('kb-mini__score')[0].textContent === '7' && byClass('kb-mini__goal')[0].textContent === '/ 8' && byClass('kb-mini__chip--combo')[0].textContent === 'Combox4' && !byClass('kb-mini__chip')[0].classList.contains('is-on'));
   check('minigame shows Shoot only', visible('shoot') && !visible('pass') && !visible('sprint') && !visible('interact'));
-  check('match values were forgotten', byClass('kb-pbtn--skill')[0].textContent === 'Skill');
+  check('match values were forgotten', byClass('kb-pbtn--skill')[0].textContent === 'Skill move');
   click(byClass('kb-iconbtn--pause')[0]);
   click(button('Quit'));
   click(button('Quit'));

@@ -321,7 +321,8 @@ export function createMatchView(
           if (e.value >= 1) rig?.playOnce('fall');
           break;
         case 'skill':
-          if (e.skill === 'stepover' || e.skill === 'roulette' || e.skill === 'rainbow') rig?.playOnce(e.skill);
+          if (e.skill === 'feint') rig?.playOnce('stepover');
+          else if (e.skill !== null && e.skill !== 'powershot' && e.skill !== 'curveshot') rig?.playOnce(e.skill);
           break;
         case 'call':
           rig?.playOnce('wave');

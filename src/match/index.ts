@@ -32,6 +32,8 @@ const FLOW = {
   MAX_STEPS: 4,
   /** How long the opening control hint stays up, in seconds of play. */
   HINT_TIME: 6,
+  /** The controls are explained at the start of this many first matches. */
+  TEACH_MATCHES: 3,
   /** Shortest gap between two bounce sounds. */
   BOUNCE_GAP: 0.07,
   /** The user's teammates play a little above the opposition's level, within these bounds. */
@@ -41,6 +43,13 @@ const FLOW = {
   /** Kits closer than this (RGB distance) clash: the away side changes. */
   KIT_CLASH: 110,
 } as const;
+
+/** One after the other at the start of a new player's first matches. */
+const LESSONS = [
+  'Hold SHOOT for power, let go to shoot. Swipe up on it for a chip',
+  'SKILL MOVE: push it left, right or down, then let go',
+  'No ball? Hold PRESSURE to chase, tap TACKLE when you are close',
+];
 
 const AWAY_ALTERNATES = [0xf5f5f5, 0x26263a, 0xffc21a, 0xe23d28, 0x3aa7e0];
 
@@ -102,6 +111,8 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
   const goldenPatch: Partial<MatchHud> = { goldenGoal: false };
   const scorePatch: Partial<MatchHud> = { homeScore: 0, awayScore: 0 };
   const hintPatch: Partial<MatchHud> = { hint: null };
+  /** Which control lesson is on screen, -1 when there are none (left). */
+  let lesson = -1;
   const sfxOpts = { volume: 1, pitch: 1 };
 
   function sfx(id: SfxId, volume = 1, pitch = 1): void {
@@ -240,7 +251,9 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
     switch (e.type) {
       case 'whistle':
         sfx('whistle');
-        if (t.hint === 0 && setup.teamSize > 1) {
+        if (lesson >= 0) {
+          setHint(LESSONS[lesson]);
+        } else if (t.hint === 0 && setup.teamSize > 1) {
           setHint(setup.controlMode === 'team' ? 'You control whoever is on the ball' : 'No ball? Tap Pass to call for it');
         } else if (!sim.world.goldenGoal) {
           setHint(null);
@@ -356,6 +369,7 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
       t.clock = 0;
       t.lastBounce = -1;
       t.hint = 0;
+      lesson = ctx.state.stats.matches < FLOW.TEACH_MATCHES ? 0 : -1;
       shownSeconds = -1;
       shownStamina = -1;
       shownControlled = -1;
@@ -421,7 +435,15 @@ export function createMatchScene(ctx: GameContext): GameScene<MatchSetup> {
 
         if (inPlay && shownHint !== null && !sim.world.goldenGoal) {
           t.hint += dt;
-          if (t.hint >= FLOW.HINT_TIME) setHint(null);
+          if (t.hint >= FLOW.HINT_TIME) {
+            if (lesson >= 0 && ++lesson < LESSONS.length) {
+              t.hint = 0;
+              setHint(LESSONS[lesson]);
+            } else {
+              lesson = -1;
+              setHint(null);
+            }
+          }
         }
       }
 

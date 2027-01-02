@@ -378,6 +378,68 @@
   width: min(100%, calc(var(--u) * 24));
   text-align: center;
 }
+.kb-pause.is-wide {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, calc(var(--u) * 46));
+  max-height: 100%;
+}
+.kb-pause__guide:empty {
+  display: none;
+}
+.kb-pause.is-wide .kb-pause__guide {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+.kb-pause.is-wide .kb-pause__actions {
+  padding-top: calc(var(--u) * 0.6);
+}
+.kb-guide {
+  padding: calc(var(--u) * 0.5) var(--u);
+  text-align: left;
+}
+.kb-guide__buttons {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: calc(var(--u) * 0.25) calc(var(--u) * 0.8);
+  font-size: var(--f-s);
+}
+.kb-guide__buttons dt {
+  font-family: var(--display);
+}
+.kb-guide__buttons dd {
+  margin: 0;
+}
+.kb-guide__h {
+  margin: calc(var(--u) * 0.8) 0 calc(var(--u) * 0.4);
+  font-family: var(--display);
+  font-size: var(--f-m);
+  font-weight: 400;
+}
+.kb-guide__moves {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--u) * 17), 1fr));
+  gap: calc(var(--u) * 0.5) var(--u);
+}
+.kb-guide__move {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+}
+.kb-guide__move.is-locked .kb-pattern {
+  opacity: 0.35;
+}
+.kb-guide__name {
+  font-weight: 700;
+  line-height: 1.2;
+}
+.kb-guide__how {
+  font-size: var(--f-s);
+  line-height: 1.25;
+  color: var(--ink-soft);
+}
 .kb-pause__title {
   padding: calc(var(--u) * 0.8) var(--u) 0;
 }
@@ -953,6 +1015,26 @@
   font-family: var(--display);
   font-size: var(--f-m);
   line-height: 1.15;
+}
+.kb-pattern {
+  flex: none;
+  width: calc(var(--u) * 2.3);
+  height: calc(var(--u) * 2.3);
+  padding: calc(var(--u) * 0.3);
+  color: var(--cream);
+  background: var(--ink);
+  border-radius: calc(var(--u) * 0.45);
+}
+.kb-skill__how {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+  font-size: var(--f-s);
+  font-weight: 700;
+  line-height: 1.25;
+}
+.kb-skill__foot[hidden] {
+  display: none;
 }
 .kb-skill__desc {
   font-size: var(--f-s);

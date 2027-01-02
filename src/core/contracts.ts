@@ -13,6 +13,7 @@
  * - Time arguments are seconds.
  */
 import type * as THREE from 'three';
+import type { PatternView } from './gesture';
 import type { SpotId } from '../data/locations';
 
 /* ------------------------------------------------------------------ */
@@ -39,6 +40,11 @@ export const ATTR_MAX = 99;
 /** 'player' = the user drives only their own character. 'team' = the user drives whoever is on the ball. */
 export type ControlMode = 'player' | 'team';
 export type SkillId = 'stepover' | 'roulette' | 'rainbow' | 'powershot' | 'curveshot';
+/** Moves every player can do from the start. */
+export type BasicMoveId = 'lanechange' | 'dragback' | 'feint';
+/** Everything a player can do on the ball. Patterns and names are in src/data/moves.ts. */
+export type MoveId = SkillId | BasicMoveId;
+export type SwipeDir = 'up' | 'down' | 'left' | 'right';
 export type Quality = 'low' | 'high';
 export type SkyPreset = 'day' | 'evening' | 'night';
 export type VenueId = 'kampungCourt' | 'rooftopCage' | 'schoolField' | 'rivalTurf' | 'park';
@@ -323,6 +329,8 @@ export interface ButtonState {
   released: boolean;
   /** Seconds held. Keeps its final value on the release frame and until the next press. */
   heldTime: number;
+  /** The thumb swiped off the button during this press. Set for exactly one frame. */
+  swipe: SwipeDir | null;
 }
 
 export interface InputApi {
@@ -332,11 +340,20 @@ export interface InputApi {
   /** Camera yaw change requested this frame, in radians. */
   readonly lookX: number;
   button(id: ButtonId): ButtonState;
+  /**
+   * The pattern drawn on the SKILL MOVE stick since button('skill') was last pressed.
+   * It is complete on the frame that button is released.
+   */
+  readonly skillPattern: PatternView;
 
   /* Feeders, called by the UI department's touch controls. */
   /** Virtual joystick position. Call setMove(0, 0) on release. */
   setMove(x: number, y: number): void;
   setButton(id: ButtonId, down: boolean): void;
+  /** A swipe that started on this button, which is still held. */
+  setSwipe(id: ButtonId, dir: SwipeDir): void;
+  /** SKILL MOVE stick, while button 'skill' is held. x right, y up, length 1 = full travel. */
+  moveSkillStick(x: number, y: number): void;
   /** Add camera yaw from a drag, in radians. */
   addLook(radians: number): void;
 }
@@ -387,6 +404,8 @@ export type OneShot =
   | 'stepover'
   | 'roulette'
   | 'rainbow'
+  | 'lanechange'
+  | 'dragback'
   | 'celebrate'
   | 'wave'
   | 'fall';
@@ -744,6 +763,10 @@ export type ButtonConfig = Partial<
       enabled?: boolean;
       /** 0 = ready, 1 = just used. Draws a cooldown sweep. */
       cooldown?: number;
+      /** Skill button only: true draws it as a stick with four arrows, false as a plain button. */
+      stick?: boolean;
+      /** Skill button only: a short line above the buttons, such as the move being drawn. */
+      note?: { text: string; ok: boolean } | null;
     }
   >
 >;

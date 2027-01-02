@@ -21,11 +21,15 @@ writing anything.
 - **The player**: name, skin tone, hair, kit colour, position (striker, playmaker, defender).
 - **Growth**: XP, levels, attribute points for pace, shooting, passing, dribbling, defending,
   stamina. A bonus for the attributes that match the position.
-- **Skill moves**: step-over, roulette, rainbow flick, power shot, curve shot. Each is taught
-  by a character in the town, gated by a level and a small challenge.
+- **Skill moves**: drawn as patterns on the SKILL MOVE stick, all known moves at once, and they
+  chain. Everyone starts with lane change, drag back and feint. Step-over, roulette, rainbow
+  flick, power shot and curve shot are each taught by a character in the town, gated by a level
+  and a small challenge. Patterns and names: `src/data/moves.ts`.
 - **Teammates**: four named recruits, each earned through a challenge. Two start.
 - **Matches**: 3v3, no goalkeeper, walls in play, no fouls, no offside. Sprint drains stamina.
-  First to 5 goals or 4 minutes. Raised side camera. Joystick plus Pass, Shoot, Skill, Sprint.
+  First to 5 goals or 4 minutes. Raised side camera. Controls follow the
+  classic button layout of FIFA 14 mobile: joystick, Pass, Shoot, Skill Move, Sprint, with
+  swipes on Pass and Shoot (`src/match/controls.ts`).
 - **Control mode**: chosen before every match. "My player" (you drive only your character)
   or "whole team" (you drive whoever is on the ball).
 - **Story**: lighthearted underdog story. A mentor (Uncle Raju), a rival crew (Geng Besi),
@@ -86,7 +90,8 @@ Shared files to read (never edit):
   department: nobody else imports `src/shading`, and nobody but the engine imports `src/render`.
 - `src/data/locations.ts`: the town master plan: areas and named standing spots.
 - `src/data/cast.ts`: every named character: look, stats, one-line personality.
-- `src/data/fixtures.ts`: every match. `src/data/skills.ts`: every skill move.
+- `src/data/fixtures.ts`: every match. `src/data/skills.ts`: every taught skill.
+- `src/data/moves.ts`: every move and the thumb pattern that does it.
 - `src/match/types.ts`: the match simulation contract.
 - `src/main.ts`: how modules are wired and the flows that cross departments
   (`go`, `startFixture`, `finishMatch`, `startMinigame`, `finishMinigame`).

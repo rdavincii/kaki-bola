@@ -16,7 +16,8 @@
  * All tuning numbers live in TUNE below.
  */
 import { BALL_RADIUS } from '../core/contracts';
-import type { Attributes, Position, SkillId, VenueId } from '../core/contracts';
+import type { Attributes, MoveId, Position, SkillId, VenueId } from '../core/contracts';
+import { MOVES, MOVE_IDS, isBasicMove } from '../data/moves';
 import { SKILLS } from '../data/skills';
 import type { AiBrain, MBall, MPlayer, MatchWorld, PitchDims, PlayerAction, PlayerIntent } from './types';
 
@@ -147,6 +148,15 @@ export const TUNE = {
   /** Extra error when passing behind the facing, up to this factor. */
   PASS_TURN_PENALTY: 0.8,
   PASS_LOCK: 0.16,
+  /** A through ball is played this far ahead of the runner, and arrives this slow. */
+  THROUGH_LEAD: 3.6,
+  THROUGH_ARRIVE_SPEED: 4,
+  /** A lob lands this far ahead of its target and clears heads by rising this high. */
+  LOB_LEAD: 2.2,
+  LOB_APEX: 2.1,
+  LOB_SPEED_MAX: 12,
+  /** Aiming error of a lob in metres at the landing spot, at passing 0. */
+  LOB_SCATTER: 0.9,
 
   /* ---- shooting ---- */
   /** Full-power shot speed = SHOT_SPEED_BASE + SHOT_SPEED_PER_SHOOTING * shooting/99. */
@@ -172,6 +182,13 @@ export const TUNE = {
   /** Upward speed of a full-power shot. Shots stay under the bar. */
   SHOT_LOFT: 2.2,
   SHOT_LOCK: 0.26,
+  /** A chip: rises this high, drops just behind the line, misses by this much at shooting 0. */
+  CHIP_APEX: 2.7,
+  CHIP_BEHIND: 0.25,
+  /** Closer than CHIP_NEAR it lands this far in front of the line instead. */
+  CHIP_NEAR: 3,
+  CHIP_SHORT: 0.15,
+  CHIP_SCATTER: 0.55,
 
   /* ---- tackling ---- */
   LUNGE_TIME: 0.2,
@@ -205,7 +222,29 @@ export const TUNE = {
   /** The winner of a tackle cannot be tackled straight back. */
   TACKLE_PROTECT: 0.4,
 
-  /* ---- skill moves (see src/data/skills.ts) ---- */
+  /* ---- skill moves (see src/data/skills.ts and src/data/moves.ts) ---- */
+  /** The user may start another move this long after one ends; each move has its own cooldown. */
+  CHAIN_GAP: 0.08,
+  /** ...and may cut a step-over short after this long to go into the next move. */
+  STEPOVER_CHAIN: 0.35,
+  /** A step-over with a side leaves at this angle, and steers itself that way for this long. */
+  STEPOVER_ANGLE: 0.7,
+  STEPOVER_STEER: 0.3,
+  /** Lane change: sideways speed for a moment, the run carries on. */
+  LANE_TIME: 0.28,
+  LANE_SPEED: 5.6,
+  LANE_KEEP: 0.85,
+  /** Drag back: straight back with the ball under the sole. */
+  DRAG_TIME: 0.3,
+  DRAG_SPEED: 4.6,
+  /** Feint: a burst at this angle, and a moment's doubt for whoever watched it. */
+  FEINT_TIME: 0.4,
+  FEINT_ANGLE: 0.85,
+  FEINT_BURST: 1.05,
+  FEINT_RANGE: 2.2,
+  FEINT_STUN: 0.3,
+  /** A tackle during one of these three works this fraction as often. */
+  DODGE_TACKLE_MULT: 0.3,
   STEPOVER_TIME: 0.8,
   /** Speed during the burst, as a multiple of sprint speed. */
   STEPOVER_BURST: 1.15,
@@ -325,6 +364,12 @@ export interface SimPlayer extends MPlayer {
   winded: boolean;
   /** Seconds left of activeSkill. */
   skillTime: number;
+  /** Side of the move in progress: -1 left, +1 right, 0 straight. */
+  skillSide: number;
+  /** Forward speed kept through a lane change. */
+  skillSpeed: number;
+  /** Seconds until the user can do each move again, by its index in MOVE_IDS. */
+  readonly moveCooldown: number[];
   /** Seconds left in a tackle lunge. */
   lungeTime: number;
   lungeDX: number;
@@ -415,7 +460,7 @@ export interface SimEvent {
   /** 0, 1 or -1. */
   team: number;
   value: number;
-  skill: SkillId | null;
+  skill: MoveId | null;
 }
 
 export interface TeamStats {
@@ -639,6 +684,9 @@ export function createMatchSim(setup: SimSetup): MatchSim {
         sprinting: false,
         winded: false,
         skillTime: 0,
+        skillSide: 0,
+        skillSpeed: 0,
+        moveCooldown: new Array<number>(MOVE_IDS.length).fill(0),
         lungeTime: 0,
         lungeDX: 0,
         lungeDZ: 1,
@@ -731,7 +779,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     other: number,
     team: number,
     value: number,
-    skill: SkillId | null = null,
+    skill: MoveId | null = null,
   ): void {
     if (eventCount >= EVENT_CAPACITY) return;
     const e = events[eventCount++];
@@ -821,7 +869,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       ball.ownerId = null;
     }
     // A dribble skill ends with the ball. The rainbow flick carries on through its flight.
-    if (p.activeSkill === 'stepover' || p.activeSkill === 'roulette' || p.activeSkill === 'powershot') {
+    if (p.activeSkill !== null && p.activeSkill !== 'rainbow') {
       p.activeSkill = null;
       p.skillTime = 0;
     }
@@ -860,14 +908,75 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     return null;
   }
 
-  function doPass(p: SimPlayer, targetId: string | null): void {
+  /** Upward speed for a flight that peaks `apex` above the ground. */
+  function riseFor(apex: number): number {
+    return Math.sqrt(2 * T.GRAVITY * (apex - R));
+  }
+
+  /** A lifted pass into the space ahead of a teammate, over anyone in between. */
+  function doLob(p: SimPlayer, target: SimPlayer): void {
+    let vy = riseFor(T.LOB_APEX);
+    let flight = (2 * vy) / T.GRAVITY;
+    const sign = world.attackSign[p.team];
+    const wild = T.LOB_SCATTER * (1 - a01(p.attrs.passing));
+    const tx = clamp(target.x + target.vx * flight * T.PASS_LEAD * 0.6 + sign * T.LOB_LEAD + tri() * wild, -(hl - 1), hl - 1);
+    const tz = clamp(target.z + target.vz * flight * T.PASS_LEAD * 0.6 + tri() * wild, -(hw - 0.9), hw - 0.9);
+    const dx = tx - p.x;
+    const dz = tz - p.z;
+    const d = Math.max(0.5, hyp(dx, dz));
+    if (d / flight > T.LOB_SPEED_MAX) {
+      flight = d / T.LOB_SPEED_MAX;
+      vy = (flight * T.GRAVITY) / 2;
+    }
+    // Air drag takes a little off on the way.
+    const speed = (Math.max(1, d - T.KICK_OFFSET) / flight) * (1 + T.AIR_DRAG * flight * 0.5);
+    kickBall(p, dx / d, dz / d, speed, vy, KICK_PASS);
+    ball.passTargetId = target.id;
+    p.lock = T.PASS_LOCK;
+    stats.team[p.team].passes++;
+    emit('pass', p.index, target.index, p.team, 0.8);
+  }
+
+  function doPass(p: SimPlayer, targetId: string | null, style: 'ground' | 'through' | 'lob' = 'ground'): void {
     let dirX = Math.sin(p.facing);
     let dirZ = Math.cos(p.facing);
     let speed: number = T.PASS_FREE_SPEED;
     let target = findPlayer(targetId);
     if (target !== null && (target.team !== p.team || target === p)) target = null;
+    if (target !== null && style === 'lob') {
+      doLob(p, target);
+      return;
+    }
 
-    if (target !== null) {
+    if (target !== null && style === 'through') {
+      // Into the space ahead: along their run if they have one, and toward the goal either way.
+      const sign = world.attackSign[p.team];
+      const run = hyp(target.vx, target.vz);
+      let ux = run > 0.5 ? target.vx / run + sign : sign;
+      let uz = run > 0.5 ? target.vz / run : 0;
+      const ul = hyp(ux, uz);
+      if (ul > 0.2) {
+        ux /= ul;
+        uz /= ul;
+      } else {
+        ux = sign;
+        uz = 0;
+      }
+      const ax = clamp(target.x + ux * T.THROUGH_LEAD, -(hl - 1), hl - 1);
+      const az = clamp(target.z + uz * T.THROUGH_LEAD, -(hw - 0.9), hw - 0.9);
+      const dx = ax - p.x;
+      const dz = az - p.z;
+      const d = hyp(dx, dz);
+      if (d > 0.01) {
+        dirX = dx / d;
+        dirZ = dz / d;
+      }
+      speed = clamp(
+        Math.sqrt(T.THROUGH_ARRIVE_SPEED * T.THROUGH_ARRIVE_SPEED + 2 * T.ROLL_DECEL * d) + T.ROLL_DRAG * d * 0.5,
+        T.PASS_SPEED_MIN,
+        maxPassSpeed(p.attrs),
+      );
+    } else if (target !== null) {
       // Lead the receiver: aim where they will be when the ball gets there.
       let ax = target.x;
       let az = target.z;
@@ -936,6 +1045,26 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     emit('shot', p.index, -1, p.team, power);
   }
 
+  /** Floated over whoever stands in the way, dropping in just behind the line. */
+  function doChip(p: SimPlayer, aimZIn: number): void {
+    const miss = tri() * T.CHIP_SCATTER * (1 - a01(p.attrs.shooting));
+    const aimZ = (aimZIn === aimZIn ? clamp(aimZIn, -ghw * 0.6, ghw * 0.6) : 0) + miss;
+    // From very close it drops too steeply to fit under the bar: land it in front and let it bounce in.
+    const near = Math.abs(world.attackSign[p.team] * hl - p.x);
+    const goalX = world.attackSign[p.team] * (hl + (near < T.CHIP_NEAR ? -T.CHIP_SHORT : Math.min(T.CHIP_BEHIND, near * 0.05)));
+    const dx = goalX - p.x;
+    const dz = aimZ - p.z;
+    const d = Math.max(0.5, hyp(dx, dz));
+    const vy = riseFor(T.CHIP_APEX);
+    const flight = (2 * vy) / T.GRAVITY;
+    // Air drag takes a little off on the way.
+    const speed = (Math.max(0.5, d - T.KICK_OFFSET) / flight) * (1 + T.AIR_DRAG * flight * 0.5);
+    kickBall(p, dx / d, dz / d, speed, vy, KICK_SHOT);
+    p.lock = T.SHOT_LOCK;
+    stats.team[p.team].shots++;
+    emit('shot', p.index, -1, p.team, 0.5);
+  }
+
   function startTackle(p: SimPlayer): boolean {
     if (p.hasBall || p.tackleCooldown > 0) return false;
     let dirX = Math.sin(p.facing);
@@ -988,6 +1117,7 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     const reach = hyp(ball.x - o.x, ball.z - o.z) - T.DRIBBLE_DIST;
     chance += clamp(reach / 0.6, 0, 1) * T.TACKLE_LOOSE_BONUS;
     if (o.lock > 0 || o.activeSkill === 'powershot') chance += T.TACKLE_BUSY_BONUS;
+    if (o.activeSkill === 'lanechange' || o.activeSkill === 'dragback' || o.activeSkill === 'feint') chance *= T.DODGE_TACKLE_MULT;
     chance = clamp(chance, T.TACKLE_MIN, T.TACKLE_MAX);
 
     if (rand() >= chance) {
@@ -1118,32 +1248,82 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     emit('shot', p.index, -1, p.team, 1, 'powershot');
   }
 
-  function doSkill(p: SimPlayer, id: SkillId, it: PlayerIntent): boolean {
-    if (!p.hasBall || p.skillCooldown > 0 || p.activeSkill !== null) return false;
-    if (p.skills.indexOf(id) < 0) return false;
-    const def = SKILLS[id];
+  /** Defenders within range who are facing the carrier buy the fake. */
+  function wrongFoot(p: SimPlayer, range: number, stun: number): void {
+    for (let i = 0; i < n; i++) {
+      const q = players[i];
+      if (q.team === p.team || q.stun > 0) continue;
+      const dx = p.x - q.x;
+      const dz = p.z - q.z;
+      const d = hyp(dx, dz);
+      if (d > range || d < 0.01) continue;
+      if ((Math.sin(q.facing) * dx + Math.cos(q.facing) * dz) / d < T.STEPOVER_FACING_COS) continue;
+      q.stun = stun;
+      q.lungeTime = 0;
+      emit('stun', q.index, p.index, q.team, 0);
+    }
+  }
+
+  function doSkill(p: SimPlayer, id: MoveId, it: PlayerIntent, sideIn: number): boolean {
+    if (!p.hasBall || p.skillCooldown > 0) return false;
+    // The user strings moves together: a step-over may flow into the next one.
+    const chain = p.human && p.activeSkill === 'stepover' && p.skillTime <= T.STEPOVER_TIME - T.STEPOVER_CHAIN;
+    if (p.activeSkill !== null && !chain) return false;
+    const def = MOVES[id];
     if (!def) return false;
-    p.skillCooldown = def.cooldown;
+    if (!isBasicMove(id) && p.skills.indexOf(id) < 0) return false;
+    const slot = MOVE_IDS.indexOf(id);
+    if (p.moveCooldown[slot] > 0) return false;
+    const side = sideIn > 0 ? 1 : sideIn < 0 ? -1 : 0;
+    // One move at a time for the AI, as its difficulty was tuned. The user waits per move.
+    if (p.human || isBasicMove(id)) {
+      p.moveCooldown[slot] = def.cooldown;
+      p.skillCooldown = T.CHAIN_GAP;
+    } else {
+      p.skillCooldown = SKILLS[id].cooldown;
+    }
+    p.skillSide = side;
     stats.team[p.team].skills++;
     emit('skill', p.index, -1, p.team, 0, id);
 
     switch (id) {
+      case 'lanechange': {
+        // Right of the facing (x, z) is (-z, x).
+        const s = side === 0 ? 1 : side;
+        p.activeSkill = 'lanechange';
+        p.skillTime = T.LANE_TIME;
+        p.lock = T.LANE_TIME;
+        p.skillSide = s;
+        p.skillSpeed = Math.max(0, p.vx * Math.sin(p.facing) + p.vz * Math.cos(p.facing)) * T.LANE_KEEP;
+        p.lungeDX = -Math.cos(p.facing) * s;
+        p.lungeDZ = Math.sin(p.facing) * s;
+        break;
+      }
+      case 'dragback': {
+        p.activeSkill = 'dragback';
+        p.skillTime = T.DRAG_TIME;
+        p.lock = T.DRAG_TIME;
+        break;
+      }
+      case 'feint': {
+        const s = side === 0 ? 1 : side;
+        p.activeSkill = 'feint';
+        p.skillTime = T.FEINT_TIME;
+        p.lock = T.FEINT_TIME;
+        p.skillSide = s;
+        p.lungeDX = Math.sin(p.facing - s * T.FEINT_ANGLE);
+        p.lungeDZ = Math.cos(p.facing - s * T.FEINT_ANGLE);
+        wrongFoot(p, T.FEINT_RANGE, T.FEINT_STUN);
+        break;
+      }
       case 'stepover': {
         p.activeSkill = 'stepover';
         p.skillTime = T.STEPOVER_TIME;
-        // Defenders close by and facing the carrier buy the fake.
-        for (let i = 0; i < n; i++) {
-          const q = players[i];
-          if (q.team === p.team || q.stun > 0) continue;
-          const dx = p.x - q.x;
-          const dz = p.z - q.z;
-          const d = hyp(dx, dz);
-          if (d > T.STEPOVER_RANGE || d < 0.01) continue;
-          if ((Math.sin(q.facing) * dx + Math.cos(q.facing) * dz) / d < T.STEPOVER_FACING_COS) continue;
-          q.stun = T.STEPOVER_STUN;
-          q.lungeTime = 0;
-          emit('stun', q.index, p.index, q.team, 0);
+        if (side !== 0) {
+          p.lungeDX = Math.sin(p.facing - side * T.STEPOVER_ANGLE);
+          p.lungeDZ = Math.cos(p.facing - side * T.STEPOVER_ANGLE);
         }
+        wrongFoot(p, T.STEPOVER_RANGE, T.STEPOVER_STUN);
         break;
       }
       case 'roulette': {
@@ -1212,16 +1392,17 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     switch (a.type) {
       case 'pass':
         if (!p.hasBall) return false;
-        doPass(p, a.targetId);
+        doPass(p, a.targetId, a.style);
         return true;
       case 'shoot':
         if (!p.hasBall) return false;
-        doShoot(p, a.power, a.aimZ);
+        if (a.chip) doChip(p, a.aimZ);
+        else doShoot(p, a.power, a.aimZ);
         return true;
       case 'tackle':
         return startTackle(p);
       case 'skill':
-        return doSkill(p, a.id, it);
+        return doSkill(p, a.id, it, a.side ?? 0);
     }
     return false;
   }
@@ -1265,6 +1446,8 @@ export function createMatchSim(setup: SimSetup): MatchSim {
     if (p.lock > 0) p.lock = Math.max(0, p.lock - dt);
     if (p.skillCooldown > 0) p.skillCooldown = Math.max(0, p.skillCooldown - dt);
     if (p.tackleCooldown > 0) p.tackleCooldown = Math.max(0, p.tackleCooldown - dt);
+    const cd = p.moveCooldown;
+    for (let i = 0; i < cd.length; i++) if (cd[i] > 0) cd[i] = Math.max(0, cd[i] - dt);
     if (p.noTouch > 0) p.noTouch = Math.max(0, p.noTouch - dt);
     if (p.protect > 0) p.protect = Math.max(0, p.protect - dt);
   }
@@ -1329,7 +1512,24 @@ export function createMatchSim(setup: SimSetup): MatchSim {
       const sp = p.maxSpeed * T.ROULETTE_SPEED;
       p.vx = p.lungeDX * sp;
       p.vz = p.lungeDZ * sp;
+    } else if (p.activeSkill === 'lanechange') {
+      p.vx = Math.sin(p.facing) * p.skillSpeed + p.lungeDX * T.LANE_SPEED;
+      p.vz = Math.cos(p.facing) * p.skillSpeed + p.lungeDZ * T.LANE_SPEED;
+    } else if (p.activeSkill === 'dragback') {
+      p.vx = -Math.sin(p.facing) * T.DRAG_SPEED;
+      p.vz = -Math.cos(p.facing) * T.DRAG_SPEED;
+    } else if (p.activeSkill === 'feint') {
+      const sp = p.sprintSpeed * T.FEINT_BURST;
+      p.vx = p.lungeDX * sp;
+      p.vz = p.lungeDZ * sp;
+      p.facing = turnToward(p.facing, Math.atan2(p.lungeDX, p.lungeDZ), T.TURN_RATE * dt);
     } else {
+      if (p.activeSkill === 'stepover' && p.skillSide !== 0 && p.skillTime > T.STEPOVER_TIME - T.STEPOVER_STEER) {
+        // The side was part of the pattern: leave that way before the stick takes over again.
+        mx = p.lungeDX;
+        mz = p.lungeDZ;
+        len = 1;
+      }
       if (rouletteExit && len > 0) {
         // Out of the spin facing the stick, already moving that way.
         const sp = p.maxSpeed * T.ROULETTE_EXIT_SPEED;

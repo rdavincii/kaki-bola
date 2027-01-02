@@ -47,7 +47,7 @@ import type {
   XpAward,
 } from '../core/contracts';
 import { RECRUITS } from '../data/cast';
-import { SKILLS } from '../data/skills';
+import { MOVES } from '../data/moves';
 import { createControls } from './controls';
 import { el } from './dom';
 import { createFeedback } from './feedback';
@@ -341,13 +341,8 @@ export function createUi(ctx: GameContext): UiApi {
   });
   ctx.events.on('skill:unlocked', ({ id }) => {
     menu.invalidate();
-    const name = SKILLS[id]?.name ?? 'A new move';
-    const equipped = ctx.state.equippedSkill === id;
-    feedback.toast(
-      equipped ? `${name} is on your Skill button.` : `${name}. Equip it from the menu.`,
-      'good',
-      'New skill',
-    );
+    const move = MOVES[id];
+    feedback.toast(move ? `${move.name}. ${move.how}.` : 'A new move.', 'good', 'New skill');
   });
   ctx.events.on('recruit:joined', ({ id }) => {
     menu.invalidate();

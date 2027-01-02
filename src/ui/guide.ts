@@ -1,0 +1,71 @@
+/**
+ * UI department: how the controls work, in pictures. The pattern of every move, for the
+ * Skills tab and the Controls sheet of the pause menu.
+ */
+import type { GameContext, MoveId } from '../core/contracts';
+import { CAST } from '../data/cast';
+import { MOVES, MOVE_IDS } from '../data/moves';
+import { SKILLS } from '../data/skills';
+import { el } from './dom';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** Stroked on a 24 x 24 grid: the line the thumb draws, ending in an arrow head. */
+const PATTERN: Record<MoveId, string> = {
+  lanechange: 'M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4',
+  dragback: 'M12 4v16M7 15l5 5 5-5',
+  feint: 'M14 18H4L20 6M12.5 5.5H20.5V13.5',
+  stepover: 'M12 21V4M7 9l5-5 5 5',
+  roulette: 'M20 12a8 8 0 1 1-3-6.2M17.5 1.8V6h-4.2',
+  rainbow: 'M7 4v15M3.5 15.5L7 19l3.5-3.5M17 20V4M13 8l4-4 4 4',
+  powershot: 'M12 3v17M7 15l5 5 5-5M8 3h8',
+  curveshot: 'M4 19C4 9 10 6 20 6M15 2l5 4-5 4',
+};
+
+export function patternIcon(id: MoveId): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', 'kb-pattern');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', PATTERN[id]);
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '2.6');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  svg.appendChild(path);
+  return svg;
+}
+
+const BUTTONS: [string, string][] = [
+  ['Pass', 'Tap to pass. Swipe up for a through ball.'],
+  ['Shoot', 'Hold for power, let go to shoot. Swipe up to chip, or to lob a teammate from far out.'],
+  ['Sprint', 'Hold to run. You can slide onto it from Pass.'],
+  ['Pressure', 'Without the ball: hold to chase it. Tap Tackle to win it.'],
+];
+
+/** The whole scheme on one sheet: what the buttons do, then every move. */
+export function buildGuide(ctx: GameContext): HTMLElement {
+  const wrap = el('div', 'kb-guide');
+  const buttons = el('dl', 'kb-guide__buttons');
+  for (const [name, text] of BUTTONS) buttons.append(el('dt', undefined, name), el('dd', undefined, text));
+  const moves = el('div', 'kb-guide__moves');
+  for (const id of MOVE_IDS) {
+    const def = MOVES[id];
+    const known = def.basic || (ctx.state.unlockedSkills as string[]).includes(id);
+    const row = el('div', `kb-guide__move${known ? '' : ' is-locked'}`);
+    const words = el('div', 'kb-guide__words');
+    words.append(el('div', 'kb-guide__name', def.name), el('div', 'kb-guide__how', known ? def.how : lockedText(id)));
+    row.append(patternIcon(id), words);
+    moves.appendChild(row);
+  }
+  wrap.append(buttons, el('h3', 'kb-guide__h', 'Skill Move patterns'), moves);
+  return wrap;
+}
+
+function lockedText(id: MoveId): string {
+  const skill = id in SKILLS ? SKILLS[id as keyof typeof SKILLS] : null;
+  const teacher = skill ? CAST[skill.teacherId]?.name : undefined;
+  return skill && teacher ? `${teacher} teaches this at level ${skill.levelReq}.` : 'Not learned yet.';
+}

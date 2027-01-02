@@ -527,6 +527,47 @@ function rainbow(o: Float32Array, u: number): void {
   o[FORE_R] = -0.3 - 0.4 * armsUp;
 }
 
+/** Lane change: one sole rolls the ball across, a hop sideways off the other foot, hips stay square. */
+function lanechange(o: Float32Array, u: number): void {
+  stand(o);
+  const roll = pulse(u, 0, 0.35, 0.8);
+  const land = pulse(u, 0.45, 0.75, 1);
+  squat(o, 0.18 * pulse(u, 0, 0.3, 1));
+  o[PY] += 0.07 * pulse(u, 0.15, 0.45, 0.75);
+  o[THIGH_R] += -0.5 * roll;
+  o[THIGH_R + Z] = 0.42 * roll;
+  o[SHIN_R] += 0.55 * roll;
+  o[THIGH_L] += -0.25 * land;
+  o[THIGH_L + Z] = 0.42 * land + 0.2 * roll;
+  o[SHIN_L] += 0.35 * land;
+  o[SPINE] = 0.2 * roll;
+  o[HEAD] = 0.1 * roll;
+  o[ARM_L + Z] = 0.15 + 0.85 * roll;
+  o[ARM_R + Z] = 0.15 + 0.85 * roll;
+  o[FORE_L] = -0.45;
+  o[FORE_R] = -0.45;
+}
+
+/** Drag back: the right sole pulls the ball under the body while the weight rocks backward. */
+function dragback(o: Float32Array, u: number): void {
+  stand(o);
+  const reach = pulse(u, 0, 0.18, 0.5);
+  const pull = pulse(u, 0.25, 0.6, 1);
+  squat(o, 0.2 * pulse(u, 0, 0.45, 1));
+  o[THIGH_R] += -0.85 * reach + 0.35 * pull;
+  o[SHIN_R] += 0.35 * reach + 0.8 * pull;
+  o[FOOT_R] += -0.35 * reach + 0.3 * pull;
+  o[THIGH_L] += -0.2 * pull;
+  o[SPINE] = 0.28 * reach - 0.06 * pull;
+  o[HEAD] = 0.16 * reach;
+  o[ARM_L] = -0.7 * reach + 0.3 * pull;
+  o[ARM_R] = 0.4 * reach - 0.4 * pull;
+  o[ARM_L + Z] = 0.2 + 0.6 * pull;
+  o[ARM_R + Z] = 0.2 + 0.6 * pull;
+  o[FORE_L] = -0.5;
+  o[FORE_R] = -0.5;
+}
+
 /** Goal celebration: crouch, leap with a fist in the air, land, both arms up. */
 function celebrate(o: Float32Array, u: number, t: number): void {
   stand(o);
@@ -604,6 +645,8 @@ export const ONE_SHOT_DURATION: Record<OneShot, number> = {
   stepover: 0.66,
   roulette: 0.7,
   rainbow: 0.8,
+  lanechange: 0.42,
+  dragback: 0.45,
   celebrate: 1.7,
   wave: 1.5,
   fall: 1.4,
@@ -617,6 +660,8 @@ export const ONE_SHOT_BLEND_IN: Record<OneShot, number> = {
   stepover: 0.07,
   roulette: 0.07,
   rainbow: 0.08,
+  lanechange: 0.04,
+  dragback: 0.05,
   celebrate: 0.12,
   wave: 0.14,
   fall: 0.06,
@@ -646,6 +691,12 @@ export function poseOneShot(anim: OneShot, o: Float32Array, u: number, t: number
       break;
     case 'rainbow':
       rainbow(o, u);
+      break;
+    case 'lanechange':
+      lanechange(o, u);
+      break;
+    case 'dragback':
+      dragback(o, u);
       break;
     case 'celebrate':
       celebrate(o, u, t);

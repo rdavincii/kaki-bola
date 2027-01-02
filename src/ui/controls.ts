@@ -1,14 +1,18 @@
 /**
  * UI department: touch controls.
  *
- * - A floating joystick on the left: it appears where the thumb lands and feeds input.setMove.
- * - Action buttons in a thumb arc on the right: they feed input.setButton.
+ * - A joystick at the bottom left that feeds input.setMove. It is always drawn; a thumb that
+ *   lands away from it brings it along.
+ * - Buttons under the right thumb: they feed input.setButton, and input.setSwipe when the
+ *   thumb swipes off one. In a match they sit as in the classic mobile football layout: SPRINT
+ *   big in the corner, PASS left of it, SHOOT above it, SKILL MOVE between the two.
+ * - SKILL MOVE is a stick while the player has the ball: it feeds input.moveSkillStick.
  * - In free roam, a drag on the empty right side turns the camera through input.addLook.
  *
  * Every control tracks its own pointer id and captures it, so the stick and several
  * buttons work at the same time and each one lets go cleanly on pointercancel.
  */
-import type { ButtonConfig, ButtonId, GameContext, HudMode } from '../core/contracts';
+import type { ButtonConfig, ButtonId, GameContext, HudMode, SwipeDir } from '../core/contracts';
 import { clamp01, el, icon, type IconName } from './dom';
 
 const IDS: ButtonId[] = ['pass', 'shoot', 'skill', 'sprint', 'interact'];
@@ -16,7 +20,7 @@ const IDS: ButtonId[] = ['pass', 'shoot', 'skill', 'sprint', 'interact'];
 const DEFAULT_LABEL: Record<ButtonId, string> = {
   pass: 'Pass',
   shoot: 'Shoot',
-  skill: 'Skill',
+  skill: 'Skill move',
   sprint: 'Sprint',
   interact: 'Action',
 };
@@ -43,6 +47,15 @@ const DEADZONE = 0.14;
 const LOOK_PER_SCREEN = Math.PI * 1.2;
 /** Cooldown sweeps are drawn in this many steps so the DOM is not written every frame. */
 const COOLDOWN_STEPS = 48;
+/** A thumb that lands within this many radii of the resting joystick takes it where it is. */
+const STICK_GRAB = 1.7;
+/** A swipe is this much travel, as a fraction of the button, in less than this time. */
+const SWIPE_TRAVEL = 0.42;
+const SWIPE_TRAVEL_MIN = 22;
+const SWIPE_MS = 220;
+/** Travel of the skill stick, as a fraction of the button. */
+const SKILL_TRAVEL = 0.46;
+const SKILL_TRAVEL_MIN = 26;
 
 interface Btn {
   id: ButtonId;
@@ -56,6 +69,13 @@ interface Btn {
   enabled: boolean;
   cooldown: number;
   shownStep: number;
+  /** Where the current swipe is measured from, and since when. */
+  swipeX: number;
+  swipeY: number;
+  swipeT: number;
+  swiped: boolean;
+  /** Size of the button when it was pressed. */
+  size: number;
 }
 
 export interface Controls {
@@ -102,6 +122,8 @@ export function createControls(ctx: GameContext): Controls {
   const promptText = el('span', 'kb-prompt__text');
   promptEl.appendChild(promptText);
   pad.appendChild(promptEl);
+  const noteEl = el('div', 'kb-note');
+  pad.appendChild(noteEl);
   root.append(lookZone, stickZone, ghost, stick, pad);
   root.dataset.mode = 'none';
 
@@ -118,6 +140,8 @@ export function createControls(ctx: GameContext): Controls {
   let knobY = 0;
   let stickDirty = false;
   let stickShown = false;
+  /** The thumb landed away from the resting stick: the base follows a long drag. */
+  let stickFloats = false;
 
   function stickRadius(): number {
     const m = Math.min(window.innerWidth, window.innerHeight);
@@ -128,7 +152,11 @@ export function createControls(ctx: GameContext): Controls {
     let dx = px - originX;
     let dy = py - originY;
     let len = Math.hypot(dx, dy);
-    if (len > radius) {
+    if (len > radius && !stickFloats) {
+      dx *= radius / len;
+      dy *= radius / len;
+      len = radius;
+    } else if (len > radius) {
       // The base follows the thumb, so a long drag never leaves the stick behind.
       const over = len - radius;
       originX += (dx / len) * over;
@@ -168,11 +196,20 @@ export function createControls(ctx: GameContext): Controls {
     stickPid = e.pointerId;
     capture(stickZone, e.pointerId);
     radius = stickRadius();
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    const edge = radius + 6;
-    originX = Math.max(edge, Math.min(w - edge, e.clientX));
-    originY = Math.max(edge, Math.min(h - edge, e.clientY));
+    const rest = ghost.getBoundingClientRect();
+    const restX = rest.left + rest.width / 2;
+    const restY = rest.top + rest.height / 2;
+    stickFloats = Math.hypot(e.clientX - restX, e.clientY - restY) > radius * STICK_GRAB;
+    if (stickFloats) {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const edge = radius + 6;
+      originX = Math.max(edge, Math.min(w - edge, e.clientX));
+      originY = Math.max(edge, Math.min(h - edge, e.clientY));
+    } else {
+      originX = restX;
+      originY = restY;
+    }
     moveStick(e.clientX, e.clientY);
   });
   stickZone.addEventListener('pointermove', (e) => {
@@ -233,6 +270,77 @@ export function createControls(ctx: GameContext): Controls {
     uncapture(b.el, b.pid);
     b.pid = null;
     setDown(b, false);
+    if (b.id === 'skill') moveKnob(0, 0);
+  }
+
+  function holdBtn(b: Btn, e: PointerEvent): void {
+    b.pid = e.pointerId;
+    b.size = b.el.offsetWidth || 64;
+    b.swipeX = e.clientX;
+    b.swipeY = e.clientY;
+    b.swipeT = e.timeStamp;
+    b.swiped = false;
+    capture(b.el, e.pointerId);
+    setDown(b, true);
+  }
+
+  /* ---------------- swipes ---------------- */
+
+  function trackSwipe(b: Btn, e: PointerEvent): void {
+    if (b.swiped) return;
+    const dx = e.clientX - b.swipeX;
+    const dy = e.clientY - b.swipeY;
+    const ax = Math.abs(dx);
+    const ay = Math.abs(dy);
+    if (Math.max(ax, ay) >= Math.max(SWIPE_TRAVEL_MIN, b.size * SWIPE_TRAVEL)) {
+      b.swiped = true;
+      const dir: SwipeDir = ay >= ax ? (dy < 0 ? 'up' : 'down') : dx < 0 ? 'left' : 'right';
+      ctx.input.setSwipe(b.id, dir);
+      return;
+    }
+    // A thumb that drifts while it holds is not a swipe: measure from where it is now.
+    if (e.timeStamp - b.swipeT > SWIPE_MS) {
+      b.swipeX = e.clientX;
+      b.swipeY = e.clientY;
+      b.swipeT = e.timeStamp;
+    }
+  }
+
+  /** The thumb slid from Pass onto Sprint: the pass goes, the run starts. */
+  function slideToSprint(from: Btn, e: PointerEvent): boolean {
+    const to = btns.sprint;
+    if (!to.visible || !to.enabled || to.pid !== null) return false;
+    const r = to.el.getBoundingClientRect();
+    if (Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2) > r.width / 2) return false;
+    releaseBtn(from);
+    holdBtn(to, e);
+    return true;
+  }
+
+  /* ---------------- the skill stick ---------------- */
+
+  let skillX = 0;
+  let skillY = 0;
+  let isStick = true;
+
+  function moveKnob(x: number, y: number): void {
+    btns.skill.labelEl.style.transform = x === 0 && y === 0 ? '' : `translate3d(${x}px, ${y}px, 0)`;
+  }
+
+  function trackSkill(b: Btn, px: number, py: number): void {
+    const travel = Math.max(SKILL_TRAVEL_MIN, b.size * SKILL_TRAVEL);
+    let dx = px - skillX;
+    let dy = py - skillY;
+    const len = Math.hypot(dx, dy);
+    if (len > travel) {
+      // The centre follows, so turning back is always one short movement away.
+      skillX += (dx / len) * (len - travel);
+      skillY += (dy / len) * (len - travel);
+      dx = px - skillX;
+      dy = py - skillY;
+    }
+    ctx.input.moveSkillStick(dx / travel, -dy / travel);
+    moveKnob(dx * 0.6, dy * 0.6);
   }
 
   for (const id of IDS) {
@@ -241,6 +349,7 @@ export function createControls(ctx: GameContext): Controls {
     node.tabIndex = -1;
     const labelEl = el('span', 'kb-pbtn__label', DEFAULT_LABEL[id]);
     node.append(icon(ICON[id]), labelEl);
+    if (id === 'skill') node.append(el('i', 'kb-arrow is-up'), el('i', 'kb-arrow is-right'), el('i', 'kb-arrow is-down'), el('i', 'kb-arrow is-left'));
     const b: Btn = {
       id,
       el: node,
@@ -252,6 +361,11 @@ export function createControls(ctx: GameContext): Controls {
       enabled: true,
       cooldown: 0,
       shownStep: 0,
+      swipeX: 0,
+      swipeY: 0,
+      swipeT: 0,
+      swiped: false,
+      size: 64,
     };
     btns[id] = b;
 
@@ -266,10 +380,27 @@ export function createControls(ctx: GameContext): Controls {
         node.classList.add('is-nope');
         return;
       }
-      b.pid = e.pointerId;
-      capture(node, e.pointerId);
-      setDown(b, true);
+      holdBtn(b, e);
+      if (id === 'skill') {
+        skillX = e.clientX;
+        skillY = e.clientY;
+      }
     });
+    if (id === 'skill') {
+      node.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== b.pid || !isStick) return;
+        // Every sample between two frames counts: a flick can be over in two of them.
+        const samples = e.getCoalescedEvents?.() ?? [];
+        for (const s of samples) trackSkill(b, s.clientX, s.clientY);
+        if (samples.length === 0) trackSkill(b, e.clientX, e.clientY);
+      });
+    } else if (id === 'pass' || id === 'shoot') {
+      node.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== b.pid) return;
+        if (id === 'pass' && slideToSprint(b, e)) return;
+        trackSwipe(b, e);
+      });
+    }
     const end = (e: PointerEvent): void => {
       if (e.pointerId === b.pid) releaseBtn(b);
     };
@@ -297,6 +428,19 @@ export function createControls(ctx: GameContext): Controls {
     b.label = label;
     b.labelEl.textContent = label;
     b.el.classList.toggle('is-long', label.length > 6);
+  }
+
+  function setStick(on: boolean): void {
+    if (on === isStick) return;
+    isStick = on;
+    btns.skill.el.classList.toggle('is-plain', !on);
+    if (!on) moveKnob(0, 0);
+  }
+
+  function setNote(note: { text: string; ok: boolean } | null): void {
+    if (note) noteEl.textContent = note.text;
+    noteEl.classList.toggle('is-on', note !== null);
+    noteEl.classList.toggle('is-no', note !== null && !note.ok);
   }
 
   function setEnabled(b: Btn, enabled: boolean): void {
@@ -349,6 +493,8 @@ export function createControls(ctx: GameContext): Controls {
         }
         if (c.enabled !== undefined) setEnabled(b, c.enabled);
         if (c.cooldown !== undefined) b.cooldown = clamp01(c.cooldown);
+        if (c.stick !== undefined && b.id === 'skill') setStick(c.stick);
+        if (c.note !== undefined) setNote(c.note);
       }
       if (visibilityChanged) applyVisibility();
     },
@@ -361,6 +507,8 @@ export function createControls(ctx: GameContext): Controls {
         b.cfgVisible = null;
         b.cooldown = 0;
       }
+      setStick(true);
+      setNote(null);
       applyVisibility();
     },
 

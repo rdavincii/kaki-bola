@@ -14,7 +14,7 @@
  * - facing = Math.atan2(dirX, dirZ), the same yaw convention as the rest of the game.
  * - The pitch is walled: the ball rebounds off every wall. There are no throw-ins.
  */
-import type { Attributes, Position, SkillId } from '../core/contracts';
+import type { Attributes, MoveId, Position, SkillId } from '../core/contracts';
 
 export interface PitchDims {
   halfLength: number;
@@ -54,7 +54,7 @@ export interface MPlayer {
   /** Seconds until the skill button works again. */
   skillCooldown: number;
   /** Skill in progress, if any. A player with an active dribble skill cannot be tackled. */
-  activeSkill: SkillId | null;
+  activeSkill: MoveId | null;
 
   /** Top speeds in m/s, derived from pace. */
   readonly maxSpeed: number;
@@ -104,14 +104,23 @@ export interface MatchWorld {
 }
 
 export type PlayerAction =
-  /** Pass to a teammate, or along the facing direction when targetId is null. */
-  | { type: 'pass'; targetId: string | null }
-  /** power 0..1. aimZ is the target z on the goal line (within +/- goalHalfWidth to be on target). */
-  | { type: 'shoot'; power: number; aimZ: number }
+  /**
+   * Pass to a teammate, or along the facing direction when targetId is null. Style: 'ground'
+   * (default) to the feet, 'through' into the space ahead of them, 'lob' over the defence.
+   */
+  | { type: 'pass'; targetId: string | null; style?: 'ground' | 'through' | 'lob' }
+  /**
+   * power 0..1. aimZ is the target z on the goal line (within +/- goalHalfWidth to be on target).
+   * chip: float it over whoever is in the way; power is ignored.
+   */
+  | { type: 'shoot'; power: number; aimZ: number; chip?: boolean }
   /** Lunge for the ball in the facing direction. Missing leaves the tackler briefly stunned. */
   | { type: 'tackle' }
-  /** Use a skill move. Ignored when it is on cooldown or the player lacks it. */
-  | { type: 'skill'; id: SkillId };
+  /**
+   * Use a skill move. Ignored when it is on cooldown or the player lacks it. Everyone has the
+   * basic moves. side: -1 to the player's left, +1 to their right, 0 or missing straight on.
+   */
+  | { type: 'skill'; id: MoveId; side?: -1 | 0 | 1 };
 
 export interface PlayerIntent {
   /** Desired movement direction in pitch space. Length 0..1 scales the speed. */

@@ -33,6 +33,7 @@ import type {
   TeamMember,
   VenueId,
 } from '../../src/core/contracts';
+import { createPatternReader } from '../../src/core/gesture';
 import { RECRUITS, attrs } from '../../src/data/cast';
 import { FIXTURES } from '../../src/data/fixtures';
 import { createMatchScene } from '../../src/match/index';
@@ -147,10 +148,12 @@ function makeFake(): Fake {
   // The same press / release semantics as src/core/input.ts.
   const ids: ButtonId[] = ['pass', 'shoot', 'skill', 'sprint', 'interact'];
   const states = {} as Record<ButtonId, ButtonState>;
+  const pattern = createPatternReader();
+  let presses = 0;
   const wasDown = {} as Record<ButtonId, boolean>;
   const input = { moveX: 0, moveY: 0, down: {} as Record<ButtonId, boolean> };
   for (const id of ids) {
-    states[id] = { down: false, pressed: false, released: false, heldTime: 0 };
+    states[id] = { down: false, pressed: false, released: false, heldTime: 0, swipe: null };
     wasDown[id] = false;
     input.down[id] = false;
   }
@@ -197,12 +200,13 @@ function makeFake(): Fake {
       },
       lookX: 0,
       button: (id: ButtonId) => states[id],
+      skillPattern: pattern,
       setMove() {},
       setButton() {},
       addLook() {},
     },
     events,
-    state: {},
+    state: { stats: { matches: 0 } },
     art,
     audio,
     ui,
@@ -232,6 +236,19 @@ function makeFake(): Fake {
         s.pressed = down && !wasDown[id];
         s.released = !down && wasDown[id];
         if (s.pressed) s.heldTime = 0;
+        s.swipe = null;
+        // Every third press on Pass or Shoot is a swipe, and every skill press draws the next pattern.
+        if (s.pressed) {
+          presses++;
+          if (presses % 3 === 0) s.swipe = (['up', 'down', 'left', 'right'] as const)[(presses / 3) % 4];
+          if (id === 'skill') {
+            pattern.begin();
+            const a = presses * 1.7;
+            pattern.add(Math.sin(a), Math.cos(a));
+            pattern.add(0, 0);
+            if (presses % 2) pattern.add(-Math.sin(a), -Math.cos(a));
+          }
+        }
         else if (down) s.heldTime += dt;
         s.down = down;
         wasDown[id] = down;
