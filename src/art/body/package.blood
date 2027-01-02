@@ -1,0 +1,5 @@
+Package {
+    name: "body"
+    version: "1.0.0"
+    ffi: Ffi { symbols: ["body_names", "body_part", "body_shade"] }
+}

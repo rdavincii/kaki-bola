@@ -1,0 +1,126 @@
+/// The skeleton the body is built round, and which bones pull at a point.
+/// src/art/skeleton.ts holds the same numbers: scripts/art/body.ts compares the two.
+namespace body
+
+pub const Y_ANKLE: f64 = 0.08
+pub const Y_KNEE: f64 = 0.465
+pub const Y_HIP: f64 = 0.865
+pub const Y_HIPS: f64 = 0.885
+pub const Y_SPINE: f64 = 0.95
+pub const Y_SHOULDER: f64 = 1.29
+pub const Y_ELBOW: f64 = 1.042
+pub const Y_NECK: f64 = 1.385
+
+/// Sideways place of the shoulder and the hip at the normal build.
+pub const SX: f64 = 0.19
+pub const HX: f64 = 0.095
+
+/// The head is laid out from the chin (0) to the crown (0.308), then scaled and lifted into place.
+pub const CHIN: f64 = 1.402
+pub const HS: f64 = 1.1
+
+/// Middle of the head: hair grows away from it.
+pub const HC: V3 = V3 { x: 0.0, y: 1.5835, z: -0.0132 }
+
+pub const BONES: [str; 15] = [
+    "hips", "spine", "head", "arm.L", "fore.L", "arm.R", "fore.R",
+    "thigh.L", "shin.L", "foot.L", "thigh.R", "shin.R", "foot.R", "eyes", "lids",
+]
+const HIPS: u64 = 0
+const SPINE: u64 = 1
+const HEAD: u64 = 2
+const ARM: u64 = 3
+const FORE: u64 = 4
+const THIGH: u64 = 7
+const SHIN: u64 = 8
+const FOOT: u64 = 9
+const THIGH_R: u64 = 10
+const EYES: u64 = 13
+const LIDS: u64 = 14
+
+/// Which bones a piece follows.
+@derive(Copy)
+pub enum Wear { Head, Eyes, Lids, Neck, Hair, Spine, Torso, Tunic, Sleeve, Arm, Hand, Leg, Trousers, Boot, Sandal }
+
+/// Hands the share `t` of every bone over to `bone`.
+priv fn give(mut w: [f64; 15], bone: u64, t: f64) {
+    for i in 0..15 { w[i] = w[i] * (1.0 - t) }
+    w[bone] += t
+}
+
+/// Shirts: the chest is stiff, the waist bends, and the hem is pushed along by the thighs.
+priv fn shirt_pull(mut w: [f64; 15], p: V3) {
+    w[SPINE] = 1.0
+    give(mut w, HIPS, smooth(p.y, Y_SPINE + 0.07, Y_SPINE - 0.07))
+    let low = smooth(p.y, 0.90, 0.79) * (0.30 + 0.34 * smooth(p.x.abs(), 0.02, 0.10))
+    thighs(mut w, low, smooth(p.x, -0.05, 0.05))
+}
+
+priv fn thighs(mut w: [f64; 15], low: f64, left: f64) {
+    for i in 0..15 { w[i] = w[i] * (1.0 - low) }
+    w[THIGH] += low * left
+    w[THIGH_R] += low * (1.0 - left)
+}
+
+priv fn leg(mut w: [f64; 15], p: V3) {
+    w[THIGH] = 1.0
+    give(mut w, SHIN, smooth(p.y, Y_KNEE + 0.055, Y_KNEE - 0.055))
+    give(mut w, FOOT, smooth(p.y, Y_ANKLE + 0.045, Y_ANKLE - 0.025))
+}
+
+/// How much each bone pulls at a point. The shares add up to 1.
+pub fn Wear.pull(wear: Wear, p: V3) -> [f64; 15] {
+    let w: [f64; 15] = [0.0; 15]
+    match wear {
+        .Head => w[HEAD] = 1.0
+        .Eyes => w[EYES] = 1.0
+        .Lids => w[LIDS] = 1.0
+        .Spine => w[SPINE] = 1.0
+        .Sleeve => w[ARM] = 1.0
+        .Hand => w[FORE] = 1.0
+        .Neck => {
+            w[HEAD] = 1.0
+            give(mut w, SPINE, smooth(p.y, 1.422, 1.362))
+        }
+        .Hair => {
+            // Long hair leans on the back a little, so it does not swing through it.
+            w[HEAD] = 1.0
+            give(mut w, SPINE, smooth(p.y, 1.40, 1.22) * 0.55)
+        }
+        .Arm => {
+            w[ARM] = 1.0
+            give(mut w, FORE, smooth(p.y, Y_ELBOW + 0.045, Y_ELBOW - 0.045))
+        }
+        .Leg => leg(mut w, p)
+        .Trousers => {
+            // The waist follows the hips, the rest the leg.
+            leg(mut w, p)
+            give(mut w, HIPS, smooth(p.y, Y_HIP - 0.075, Y_HIP + 0.035))
+        }
+        .Boot => {
+            w[SHIN] = 1.0
+            give(mut w, FOOT, smooth(p.y, 0.134, 0.102))
+        }
+        .Sandal => {
+            w[SHIN] = 1.0
+            give(mut w, FOOT, smooth(p.y, 0.140, 0.096))
+        }
+        .Torso => shirt_pull(mut w, p)
+        .Tunic => {
+            shirt_pull(mut w, p)
+            thighs(mut w, smooth(p.y, 0.84, 0.56) * 0.8, smooth(p.x, -0.07, 0.07))
+        }
+    }
+    w
+}
+
+test "the pull of the bones always adds up to one" {
+    for wear in [Wear.Head, Wear.Neck, Wear.Hair, Wear.Torso, Wear.Tunic, Wear.Arm, Wear.Leg, Wear.Trousers, Wear.Boot, Wear.Sandal] {
+        for i in 0..18 {
+            let w = wear.pull(v3(0.02 * i.to_f64() - 0.2, 0.1 * i.to_f64(), 0.0))
+            let sum: f64 = 0.0
+            for x in w { sum += x }
+            assert (sum - 1.0).abs() < 0.000001
+        }
+    }
+}

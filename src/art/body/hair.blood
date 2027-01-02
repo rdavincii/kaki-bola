@@ -1,0 +1,291 @@
+/// Hair styles. Each has a low layer, kept under a hat, and a top layer that stands up.
+namespace body
+
+/// Latitude of the hairline by the angle from the front.
+const HAIRLINE: [(f64, f64); 11] = [
+    (0.0, 37.0), (22.0, 36.0), (45.0, 30.0), (62.0, 18.0), (76.0, -8.0), (86.0, -14.0), (94.0, 10.0), (108.0, 8.0), (122.0, -24.0), (150.0, -38.0), (180.0, -42.0),
+]
+const LONG_LINE: [(f64, f64); 11] = [
+    (0.0, 38.0), (22.0, 37.0), (45.0, 31.0), (62.0, 20.0), (76.0, 4.0), (86.0, -6.0), (94.0, -6.0), (108.0, -14.0), (122.0, -26.0), (150.0, -38.0), (180.0, -42.0),
+]
+const FLAT_TOP: [(f64, f64); 6] = [(0.0, 38.0), (30.0, 38.0), (60.0, 42.0), (90.0, 46.0), (130.0, 44.0), (180.0, 38.0)]
+
+/// Width of a lock along its length: a pointed tuft, a long strand, a tail of cloth.
+const TUFT: [(f64, f64); 5] = [(0.0, 0.55), (0.18, 0.95), (0.5, 1.0), (0.8, 0.62), (1.0, 0.04)]
+const STRAND: [(f64, f64); 5] = [(0.0, 0.7), (0.12, 0.95), (0.6, 1.0), (0.86, 0.74), (1.0, 0.05)]
+pub const TAIL: [(f64, f64); 3] = [(0.0, 0.5), (0.3, 0.9), (1.0, 1.0)]
+
+/// The hair close to the skull: a shell from the hairline to the crown.
+priv fn Part.shell(mut part: Part, s: Skull, far: bool, off: f64, slot: Slot, line: [(f64, f64)], lift_top: f64, edge: f64) {
+    if part.skip { return }
+    let cols: u64 = if far { 12 } else { 24 }
+    let rows: u64 = if far { 4 } else { 7 }
+    let low = Spline.line(line)
+    let base = part.p.len()
+    for i in 0..=rows {
+        let u = i.to_f64() / rows.to_f64()
+        let o = off * smooth(u, -0.12, 0.16) + lift_top * smooth(u, 0.2, 1.0)
+        for j in 0..cols {
+            let az = j.to_f64() * 360.0 / cols.to_f64()
+            let start = low.at(from_front(az))
+            let p = s.scalp(az, start + (89.0 - start) * u, o)
+            part.point(p, p.sub(HC), if i == 0 { 0.4 * edge } else { edge })
+        }
+    }
+    part.weave(base, rows + 1, cols, true) { _, _ => slot }
+}
+
+/// Every third lock is a shade lighter.
+priv fn strand(i: u64) -> Slot { if i % 3 == 1 { .HairLight } else { .Hair } }
+
+/// Size and cut of a lock.
+@derive(Copy)
+pub struct Cut {
+    pub wide: f64
+    pub thick: f64
+    pub rings: u64 = 5
+    /// How much it is shaded as part of the whole head of hair.
+    pub round: f64 = 0.74
+}
+
+/// One lock: a flat, pointed tube along a line of points. Its broad side faces away from the
+/// middle of the head.
+pub fn Part.lock(mut part: Part, path: [V3], cut: Cut, taper: [(f64, f64)], slot: Slot, far: bool) {
+    if part.skip { return }
+    let rings = if far { std.num.max(3, cut.rings / 2 + 1) } else { cut.rings }
+    let section: Vec<(f64, f64)> = if far { [(-1.0, 0.0), (0.0, 1.0), (1.0, 0.0)] } else { [(-1.0, -0.1), (-0.5, 0.85), (0.5, 0.85), (1.0, -0.1)] }
+    let width = Spline.line(taper)
+    let line = curve(path, rings)
+    let d = along(line)
+    let m = section.len()
+    let base = part.p.len()
+    for i in 0..rings {
+        let t = i.to_f64() / (rings - 1).to_f64()
+        let k = width.at(t)
+        let c = line[i]
+        let run = d[i].unit()
+        let o = c.sub(HC)
+        if c.y < HC.y { o.y = o.y * 0.25 }
+        o = o.unit()
+        let edge = std.f64.min(0.35 + t, 1.0)
+        if i + 1 == rings {
+            // The lock ends in one point.
+            part.point(c, o, edge)
+            break
+        }
+        let up = o.sub(run.scale(o.dot(run))).unit()
+        let side = run.cross(up)
+        let w = cut.wide / 2.0 * k
+        let h = cut.thick / 2.0 * (0.35 + 0.65 * k) * std.f64.min(1.0, k * 3.0)
+        for q in section {
+            let n = side.scale(q.0 * 0.9).add(up.scale(q.1 + 0.15)).unit()
+            part.point(c.add(side.scale(q.0 * w)).add(up.scale(q.1 * h)), n.scale(1.0 - cut.round).add(o.scale(cut.round)), edge)
+        }
+    }
+    part.weave(base, rings - 1, m, true) { _, _ => slot }
+    part.fan(base + (rings - 2) * m, m, base + (rings - 1) * m, slot)
+}
+
+/// A lock whose line is written as (azimuth, latitude, height above the skin).
+priv fn Part.tuft(mut part: Part, s: Skull, keys: [[f64; 3]], wide: f64, thick: f64, slot: Slot, far: bool) {
+    part.tuft_of(s, keys, Cut { wide: wide * HS, thick: thick * HS }, slot, far)
+}
+
+priv fn Part.tuft_of(mut part: Part, s: Skull, keys: [[f64; 3]], cut: Cut, slot: Slot, far: bool) {
+    if part.skip { return }
+    let path = keys.to_vec().map { k => v3(k[0], k[1], k[2] * 900.0) }
+    let on = curve(path, 16).map { q => s.scalp(q.x, q.y, q.z / 900.0) }
+    part.lock(on, cut, TUFT, slot, far)
+}
+
+priv fn short(mut low: Part, mut top: Part, s: Skull, far: bool) {
+    low.shell(s, far, 0.011, .Hair, HAIRLINE, 0.010, 1.0)
+    // Fringe swept to one side.
+    for i in 0..7 {
+        let a = -46.0 + 17.0 * i.to_f64() - (if i == 6 { 2.0 } else { 0.0 })
+        let tip = 15.0 + 2.5 * ((i * 7) % 3).to_f64()
+        top.tuft(s, [[a * 0.55 + 6.0, 76.0, 0.006], [a * 0.9 + 4.0, 52.0, 0.026], [a - 7.0, 31.0, 0.025], [a - 15.0, tip, 0.012]], 0.046, 0.024, strand(i), far)
+    }
+    // Crown, laid out from the whorl at the back.
+    let crown: [f64; 9] = [-58.0, -20.0, 18.0, 56.0, 98.0, 140.0, 180.0, 220.0, 262.0]
+    for i in 0..9 {
+        let a = crown[i]
+        let lean = if from_front(a) < 70.0 { 4.0 } else { 0.0 }
+        top.tuft(s, [[a, 88.0, 0.022], [a, 76.0, 0.031], [a, 61.0, 0.032], [a * 0.96 - lean, 43.0, 0.022]], 0.062, 0.026, strand(i + 1), far)
+    }
+    let sides: [[f64; 3]; 4] = [[64.0, 60.0, 0.0], [82.0, 58.0, -18.0], [108.0, 56.0, 2.0], [130.0, 58.0, -14.0]]
+    for right in 0..2 {
+        let m = right.to_f64() * 2.0 - 1.0
+        for i in 0..4 {
+            let q = sides[i]
+            top.tuft(s, [[m * q[0], q[1], 0.004], [m * (q[0] + 1.0), (q[1] + q[2]) * 0.55, 0.020], [m * (q[0] + 3.0), q[2] + 12.0, 0.016], [m * (q[0] + 5.0), q[2], 0.008]], 0.046, 0.022, strand(i + right), far)
+        }
+    }
+    for i in 0..4 {
+        let a = 152.0 + 22.0 * i.to_f64()
+        top.tuft(s, [[a, 62.0, 0.004], [a, 26.0, 0.022], [a + 2.0, 0.0, 0.018], [a + 3.0, -20.0, 0.010]], 0.050, 0.024, strand(i), far)
+    }
+    for m in [-1.0f64, 1.0] {
+        // Sideburns.
+        low.tuft_of(s, [[m * 78.0, 12.0, 0.008], [m * 79.0, 2.0, 0.014], [m * 80.0, -8.0, 0.012], [m * 81.0, -18.0, 0.006]], Cut { wide: 0.030 * HS, thick: 0.014 * HS, rings: 4 }, .Hair, far)
+    }
+    let nape: [f64; 6] = [128.0, 148.0, 168.0, 192.0, 212.0, 232.0]
+    for i in 0..6 {
+        let a = nape[i]
+        low.tuft(s, [[a, 8.0, 0.004], [a, -14.0, 0.016], [a + 1.0, -34.0, 0.013], [a + 2.0, -47.0, 0.005]], 0.040, 0.018, strand(i + 1), far)
+    }
+}
+
+priv fn fade(mut low: Part, mut top: Part, s: Skull, far: bool) {
+    low.shell(s, far, if far { 0.010 } else { 0.0065 }, .Scalp, HAIRLINE, 0.0, 0.3)
+    // A full top brushed up and back, squared at the sides.
+    top.shell(s, far, 0.017, .Hair, FLAT_TOP, 0.014, 1.0)
+    let front: [f64; 6] = [-44.0, -27.0, -9.0, 9.0, 27.0, 44.0]
+    for i in 0..6 {
+        let a = front[i]
+        top.tuft(s, [[a, 35.0, 0.004], [a * 0.98, 42.0, 0.030], [a * 0.9, 56.0, 0.046], [a * 0.6, 74.0, 0.040]], 0.044, 0.030, strand(i), far)
+    }
+    let side: [f64; 4] = [-90.0, -58.0, 58.0, 90.0]
+    for i in 0..4 {
+        let a = side[i]
+        top.tuft(s, [[a, 48.0, 0.006], [a * 0.96, 58.0, 0.032], [a * 0.88, 72.0, 0.038], [a * 0.5, 84.0, 0.030]], 0.052, 0.028, strand(i + 1), far)
+    }
+    let back: [f64; 5] = [125.0, 155.0, 180.0, 205.0, 235.0]
+    for i in 0..5 {
+        let a = back[i]
+        top.tuft(s, [[a * 0.5, 84.0, 0.022], [a, 74.0, 0.032], [a, 56.0, 0.026], [a, 42.0, 0.008]], 0.056, 0.026, strand(i), far)
+    }
+}
+
+priv fn spiky(mut low: Part, mut top: Part, s: Skull, far: bool) {
+    low.shell(s, far, 0.011, .Hair, HAIRLINE, 0.008, 1.0)
+    // Fringe: five pointed locks over the forehead (azimuth, latitude of the tip, sweep).
+    let fringe: [[f64; 3]; 5] = [[-50.0, 10.0, -10.0], [-27.0, 17.0, -12.0], [-5.0, 9.0, 7.0], [19.0, 18.0, 10.0], [43.0, 10.0, 10.0]]
+    for i in 0..5 {
+        let q = fringe[i]
+        top.tuft(s, [[q[0] * 0.6, 72.0, 0.008], [q[0] * 0.9, 50.0, 0.032], [q[0] + q[2] * 0.4, 30.0, 0.032], [q[0] + q[2], q[1], 0.016]], 0.054, 0.028, strand(i), far)
+    }
+    // Crown: big spikes that lean back (azimuth, latitude, height, sweep).
+    let spikes: [[f64; 4]; 10] = [
+        [0.0, 66.0, 0.078, -6.0], [-34.0, 62.0, 0.072, -10.0], [34.0, 62.0, 0.072, 10.0], [-74.0, 56.0, 0.064, -12.0], [74.0, 56.0, 0.064, 12.0],
+        [180.0, 86.0, 0.088, 0.0], [-118.0, 62.0, 0.072, -8.0], [118.0, 62.0, 0.072, 8.0], [-155.0, 54.0, 0.076, -6.0], [155.0, 54.0, 0.076, 6.0],
+    ]
+    for i in 0..10 {
+        let q = spikes[i]
+        top.tuft(s, [[q[0], q[1] - 16.0, 0.004], [q[0], q[1] - 8.0, 0.024], [q[0] + q[3] * 0.5, q[1], q[2] * 0.62], [q[0] + q[3], q[1] + 7.0, q[2]]], 0.066, 0.046, strand(i + 1), far)
+    }
+    let sides: [[f64; 4]; 4] = [[66.0, 44.0, 0.0, 0.014], [86.0, 42.0, -10.0, 0.012], [106.0, 40.0, 6.0, 0.032], [128.0, 36.0, -6.0, 0.036]]
+    for right in 0..2 {
+        let m = right.to_f64() * 2.0 - 1.0
+        for i in 0..4 {
+            let q = sides[i]
+            top.tuft(s, [[m * q[0], q[1], 0.006], [m * (q[0] + 2.0), (q[1] + q[2]) / 2.0 + 4.0, 0.024], [m * (q[0] + 6.0), q[2] + 8.0, 0.024], [m * (q[0] + 11.0), q[2], q[3]]], 0.050, 0.026, strand(i + right), far)
+        }
+    }
+    let back: [[f64; 3]; 4] = [[150.0, -14.0, 0.036], [172.0, -6.0, 0.044], [194.0, -16.0, 0.038], [214.0, -8.0, 0.040]]
+    for i in 0..4 {
+        let q = back[i]
+        top.tuft(s, [[q[0], 36.0, 0.006], [q[0], 14.0, 0.026], [q[0], 0.0, 0.030], [q[0], q[1], q[2]]], 0.056, 0.030, strand(i), far)
+    }
+    let nape: [f64; 6] = [130.0, 152.0, 174.0, 196.0, 216.0, 234.0]
+    for i in 0..6 {
+        let a = nape[i]
+        low.tuft(s, [[a, 2.0, 0.004], [a, -18.0, 0.017], [a, -34.0, 0.016], [a + 2.0, -48.0, 0.014]], 0.042, 0.020, strand(i + 1), far)
+    }
+}
+
+/// One curl: a small ball on the scalp.
+priv fn Part.curl(mut part: Part, s: Skull, mut dice: Dice, az: f64, lat: f64, off: f64, r: f64, i: u64, far: bool) {
+    let spin = euler(dice.between(-0.6, 0.6), dice.between(-0.6, 0.6), dice.between(-0.6, 0.6))
+    if part.skip { return }
+    part.egg(s.scalp(az, lat, off), v3(r, r * 0.86, r).scale(HS), strand(i), if far { 3 } else { 4 }, if far { 4 } else { 6 }, spin, 1.0, true)
+}
+
+/// Rows of curls from the crown down: latitude, how many, height, radius.
+const CURLS: [[f64; 4]; 6] = [
+    [82.0, 3.0, 0.032, 0.046], [58.0, 8.0, 0.028, 0.043], [35.0, 11.0, 0.021, 0.041], [13.0, 13.0, 0.016, 0.039], [-9.0, 13.0, 0.012, 0.037], [-30.0, 13.0, 0.007, 0.032],
+]
+
+priv fn curly(mut low: Part, mut top: Part, s: Skull, far: bool) {
+    low.shell(s, far, 0.016, .Hair, HAIRLINE, 0.012, 1.0)
+    let dice = Dice.new(7)
+    let k: u64 = 0
+    for r in 0..6 {
+        let row = CURLS[r]
+        let lat = row[0]
+        for j in 0..row[1].to_u64() {
+            let a = 360.0 * (j.to_f64() + 0.5 * (r % 2).to_f64()) / row[1] + dice.between(-6.0, 6.0)
+            let d = from_front(a)
+            // Keep the face and the ears free.
+            if lat < 30.0 && d < (if lat > 0.0 { 66.0 } else { 112.0 }) { continue }
+            if lat < 8.0 && d > 78.0 && d < 104.0 { continue }
+            k += 1
+            if far {
+                if k % 2 == 1 || lat >= 70.0 { top.curl(s, mut dice, a, lat, row[2], row[3] * 1.25, k, far) }
+                continue
+            }
+            let l = lat + dice.between(-4.0, 4.0)
+            let size = row[3] * dice.between(0.92, 1.12)
+            if lat < -5.0 { low.curl(s, mut dice, a, l, row[2], size, k, far) } else { top.curl(s, mut dice, a, l, row[2], size, k, far) }
+        }
+    }
+    let fringe: [f64; 5] = [-44.0, -20.0, 4.0, 28.0, 50.0]
+    for i in 0..5 { top.curl(s, mut dice, fringe[i], 34.0 + 4.0 * (i % 2).to_f64(), 0.014, 0.028, i, far) }
+}
+
+/// A long lock: down the head, then free over the shoulder or the back.
+priv fn Part.fall(mut part: Part, s: Skull, a: f64, out: f64, y_end: f64, sway: f64, wide: f64, i: u64, top: f64, far: bool) {
+    if part.skip { return }
+    let side = v3(sin(rad(a)), 0.0, cos(rad(a)))
+    let p = s.scalp(a, 2.0, 0.028)
+    let mid = v3(p.x, CHIN + 0.03 * HS, p.z).add(side.scale(0.004))
+    let end = v3(p.x * (0.92 + sway), y_end, p.z * 0.9 - out)
+    let low = mid.mix(end, 0.5).add(side.scale(0.008)).sub(v3(0.0, 0.0, out * 0.1))
+    part.lock([s.scalp(a, top, 0.006), s.scalp(a, top * 0.45, 0.024), p, mid, low, end], Cut { wide: wide * HS, thick: 0.028 * HS, rings: 8 }, STRAND, strand(i), far)
+}
+
+priv fn long(mut low: Part, mut top: Part, s: Skull, far: bool) {
+    low.shell(s, far, 0.014, .Hair, LONG_LINE, 0.014, 1.0)
+    // Parted fringe (azimuth at the parting, lower down, latitude of the tip).
+    let fringe: [[f64; 3]; 6] = [[-4.0, -16.0, 14.0], [-8.0, -34.0, 8.0], [-12.0, -54.0, -4.0], [6.0, 14.0, 18.0], [10.0, 33.0, 9.0], [14.0, 54.0, -4.0]]
+    for i in 0..6 {
+        let q = fringe[i]
+        top.tuft(s, [[q[0], 74.0, 0.008], [(q[0] + q[1]) / 2.0, 52.0, 0.028], [q[1] * 0.95, 30.0, 0.027], [q[1] * 1.08, q[2], 0.014]], 0.048, 0.022, strand(i), far)
+    }
+    let crown: [f64; 4] = [-70.0, -24.0, 24.0, 70.0]
+    for i in 0..4 {
+        let a = crown[i]
+        top.tuft(s, [[a * 0.2, 86.0, 0.012], [a, 72.0, 0.026], [a * 1.05, 54.0, 0.027], [a * 1.1, 36.0, 0.016]], 0.064, 0.024, strand(i + 1), far)
+    }
+    for m in [-1.0f64, 1.0] {
+        // In front of the ears, then behind them.
+        low.fall(s, m * 74.0, -0.016, CHIN - 0.020, -0.03, 0.046, 1, 52.0, far)
+        low.fall(s, m * 103.0, 0.008, 1.305, 0.00, 0.064, 0, 60.0, far)
+        low.fall(s, m * 122.0, 0.014, 1.262, -0.02, 0.068, 1, 60.0, far)
+        low.fall(s, m * 142.0, 0.020, 1.232, -0.06, 0.070, 2, 60.0, far)
+        low.fall(s, m * 162.0, 0.024, 1.214, -0.04, 0.066, 3, 60.0, far)
+    }
+    low.fall(s, 180.0, 0.026, 1.205, 0.0, 0.066, 1, 60.0, far)
+}
+
+@derive(Copy)
+pub enum Style { Short, Fade, Spiky, Curly, Long }
+
+/// Low lies under a hat, Top stands up.
+@derive(Copy, Eq)
+pub enum Layer { Low, Top }
+
+pub fn hair(s: Skull, style: Style, layer: Layer, far: bool) -> Part {
+    let low = Part.new(.Hair)
+    let top = Part.new(.Hair)
+    low.skip = layer == .Top
+    top.skip = layer == .Low
+    match style {
+        .Short => short(mut low, mut top, s, far)
+        .Fade => fade(mut low, mut top, s, far)
+        .Spiky => spiky(mut low, mut top, s, far)
+        .Curly => curly(mut low, mut top, s, far)
+        .Long => long(mut low, mut top, s, far)
+    }
+    if layer == .Top { move top } else { move low }
+}

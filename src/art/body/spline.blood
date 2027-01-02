@@ -1,0 +1,131 @@
+/// Smooth lines through keys.
+namespace body
+
+/// Monotone cubic through keys: it follows them without overshooting. Several channels share the
+/// places `t` of the keys.
+pub struct Spline {
+    t: Vec<f64>
+    /// Value and slope, key by key, channel by channel.
+    v: Vec<f64>
+    m: Vec<f64>
+    ch: u64
+}
+
+/// Where a place falls: the key before it and the four weights there.
+@derive(Copy)
+pub struct Spot {
+    i: u64
+    a: f64
+    b: f64
+    c: f64
+    e: f64
+}
+
+pub fn Spline.new(move t: Vec<f64>, move v: Vec<f64>, ch: u64) -> Spline {
+    let n = t.len()
+    let m: Vec<f64> = Vec.filled(n * ch, 0.0)
+    for c in 0..ch {
+        let slope: Vec<f64> = Vec.from_fn(n - 1) { i => (v[(i + 1) * ch + c] - v[i * ch + c]) / (t[i + 1] - t[i]) }
+        for i in 1..(n - 1) {
+            let d0 = slope[i - 1]
+            let d1 = slope[i]
+            if d0 * d1 > 0.0 {
+                let h0 = t[i] - t[i - 1]
+                let h1 = t[i + 1] - t[i]
+                let w1 = 2.0 * h1 + h0
+                let w2 = h1 + 2.0 * h0
+                m[i * ch + c] = (w1 + w2) / (w1 / d0 + w2 / d1)
+            }
+        }
+        m[c] = slope[0]
+        m[(n - 1) * ch + c] = slope[n - 2]
+    }
+    Spline { t: move t, v: move v, m: move m, ch }
+}
+
+/// A line of one channel from (place, value) pairs.
+pub fn Spline.line(keys: [(f64, f64)]) -> Spline {
+    let t: Vec<f64> = []
+    let v: Vec<f64> = []
+    for k in keys {
+        t.push(k.0)
+        v.push(k.1)
+    }
+    Spline.new(move t, move v, 1)
+}
+
+pub fn Spline.end(s: Spline) -> f64 { s.t[s.t.len() - 1] }
+
+pub fn Spline.spot(s: Spline, place: f64) -> Spot {
+    let last = s.t.len() - 1
+    let x = std.f64.clamp(place, s.t[0], s.t[last])
+    let i: u64 = 0
+    while i + 1 < last && s.t[i + 1] <= x { i += 1 }
+    let h = s.t[i + 1] - s.t[i]
+    let u = (x - s.t[i]) / h
+    let w = 1.0 - u
+    Spot {
+        i
+        a: (1.0 + 2.0 * u) * w * w
+        b: u * w * w * h
+        c: u * u * (3.0 - 2.0 * u)
+        e: u * u * (u - 1.0) * h
+    }
+}
+
+pub fn Spline.take(s: Spline, p: Spot, c: u64) -> f64 {
+    let i = p.i * s.ch + c
+    let j = i + s.ch
+    p.a * s.v[i] + p.b * s.m[i] + p.c * s.v[j] + p.e * s.m[j]
+}
+
+/// The first channel at a place.
+pub fn Spline.at(s: Spline, place: f64) -> f64 { s.take(s.spot(place), 0) }
+
+/// Places along a row of points, by the distance between them.
+pub fn Spline.through(keys: [V3]) -> Spline {
+    let t: Vec<f64> = [0.0]
+    let v: Vec<f64> = []
+    for i in 0..keys.len() {
+        let k = keys[i]
+        if i > 0 { t.push(t[i - 1] + std.f64.max(k.sub(keys[i - 1]).length(), 0.00001)) }
+        v.push(k.x)
+        v.push(k.y)
+        v.push(k.z)
+    }
+    Spline.new(move t, move v, 3)
+}
+
+/// `n` points along a smooth line through the keys.
+pub fn curve(keys: [V3], n: u64) -> Vec<V3> {
+    let s = Spline.through(keys)
+    let end = s.end()
+    Vec.from_fn(n) { i =>
+        let p = s.spot(end * i.to_f64() / (n - 1).to_f64())
+        v3(s.take(p, 0), s.take(p, 1), s.take(p, 2))
+    }
+}
+
+/// Direction of a row of points at each of them.
+pub fn along(points: [V3]) -> Vec<V3> {
+    let n = points.len()
+    Vec.from_fn(n) { i =>
+        if i == 0 { points[1].sub(points[0]) }
+        else if i + 1 == n { points[i].sub(points[i - 1]) }
+        else { points[i + 1].sub(points[i - 1]).scale(0.5) }
+    }
+}
+
+test "a line goes through its keys and does not overshoot" {
+    let s = Spline.line([(0.0, 1.0), (1.0, 3.0), (2.0, 3.0), (4.0, -1.0)])
+    assert (s.at(1.0) - 3.0).abs() < 0.000001 && (s.at(4.0) + 1.0).abs() < 0.000001
+    for i in 0..40 {
+        let y = s.at(i.to_f64() * 0.1)
+        assert y <= 3.0000001 && y >= -1.0000001
+    }
+}
+
+test "a curve starts and ends on its keys" {
+    let c = curve([v3(0.0, 0.0, 0.0), v3(1.0, 2.0, 0.0), v3(4.0, 2.0, 1.0)], 7)
+    assert c.len() == 7 && c[0].length() < 0.000001 && c[6].sub(v3(4.0, 2.0, 1.0)).length() < 0.000001
+}

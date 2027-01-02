@@ -31,7 +31,7 @@ export const BONE_PARENT = [-1, B_HIPS, B_SPINE, B_SPINE, B_ARM_L, B_SPINE, B_AR
 export const BONE_MIRROR = [false, false, false, false, false, true, true, false, false, false, true, true, true];
 
 /**
- * Bones of the Blender model, in the order its vertices count them. The pose drives the first
+ * Bones of the character model, in the order its vertices count them. The pose drives the first
  * BONE_COUNT of them. The last two fold the eyes shut: the eyes are squeezed flat and the
  * lashes come down.
  */
@@ -42,7 +42,7 @@ export const MODEL_BONES = [
 export const B_EYES = 13;
 export const B_LIDS = 14;
 
-/* Joint heights. The same numbers stand at the top of scripts/art/blender/build_character.py. */
+/* Joint heights. The same numbers stand at the top of src/art/body/frame.blood. */
 export const Y_ANKLE = 0.08;
 export const Y_KNEE = 0.465;
 export const Y_HIP = 0.865;

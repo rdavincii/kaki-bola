@@ -1,0 +1,118 @@
+/// Accessories worn on the head.
+namespace body
+
+/// Height of the rim of a cap by the angle from the front.
+priv fn rim(az: f64) -> f64 { 21.0 - 16.0 * from_front(az) / 180.0 }
+
+pub fn cap(s: Skull, far: bool) -> Part {
+    let p = Part.new(.Head)
+    let cols: u64 = if far { 10 } else { 20 }
+    let rows: u64 = if far { 3 } else { 6 }
+    for i in 0..=rows {
+        let u = i.to_f64() / rows.to_f64()
+        let off = 0.022 + 0.012 * sin(u * std.f64.HALF_PI) * (1.0 - 0.3 * u)
+        for j in 0..cols {
+            let az = j.to_f64() * 360.0 / cols.to_f64()
+            let at = s.scalp(az, rim(az) + (89.5 - rim(az)) * u, off)
+            p.point(at, at.sub(HC), 1.0)
+        }
+    }
+    p.weave(0, rows + 1, cols, true) { i, _ => if i == 0 && !far { .Brim } else { .Cap } }
+    // Brim: a curved plate with a top, an underside and a rim.
+    let inner: Vec<V3> = []
+    let outer: Vec<V3> = []
+    for a in spread(-58.0, 58.0, if far { 6 } else { 11 }) {
+        let at = s.scalp(a, rim(a) + 3.5, 0.019)
+        let bend = a / 58.0
+        inner.push(at)
+        outer.push(at.add(v3(sin(rad(a)) * 0.022, -0.006 - 0.018 * bend * bend, 0.014 + 0.086 * cos(rad(a * 90.0 / 62.0)))))
+    }
+    let down = v3(0.0, -0.007, 0.0)
+    p.plate(inner, outer, v3(0.0, 0.96, 0.28), .Brim)
+    let under = outer.map { q => q.add(down) }
+    p.plate(inner.map { q => q.add(down) }, under, v3(0.0, -0.96, 0.28), .Brim)
+    p.plate(outer, under, v3(0.0, 0.0, 1.0), .Brim)
+    if !far { p.egg(s.scalp(0.0, 90.0, 0.030), v3(0.011, 0.006, 0.011), .Button, 3, 6, NO_SPIN, 1.0, false) }
+    move p
+}
+
+/// A strip between two rows of points that all look one way.
+priv fn Part.plate(mut part: Part, a: [V3], b: [V3], look: V3, slot: Slot) {
+    let base = part.p.len()
+    for q in a { part.point(q, look, 1.0) }
+    for q in b { part.point(q, look, 1.0) }
+    part.weave(base, 2, a.len(), false) { _, _ => slot }
+}
+
+pub fn songkok(far: bool) -> Part {
+    let p = Part.new(.Head)
+    let lo = CHIN + 0.196 * HS
+    let hi = CHIN + 0.336 * HS
+    let w = 0.138 * HS
+    let f = 0.137 * HS
+    let b = 0.153 * HS
+    let t = Tube.new([
+        [lo, w, f, b, 0.0, -0.014, 2.15], [lo + 0.004, w + 0.002, f + 0.002, b + 0.002, 0.0, -0.014, 2.15],
+        [hi - 0.006, w * 0.97, f * 0.97, b * 0.97, 0.0, -0.018, 2.15], [hi, w * 0.94, f * 0.94, b * 0.94, 0.0, -0.018, 2.15],
+    ], .Plain)
+    let ends = Ends { hi: .Some(.SongkokTop) }
+    if far { p.tube(t, [0.0, 3.0], turn(8, 45.0), [], ends) { _, _ => .Songkok } }
+    else { p.tube(t, [0.0, 1.0, 2.0, 3.0], turn(18, 20.0), [], ends) { _, _ => .Songkok } }
+    move p
+}
+
+pub fn headband(s: Skull, far: bool) -> Part {
+    let p = Part.new(.Head)
+    let round = if far { turn(8, 45.0) } else { turn(18, 20.0) }
+    // Latitude off the middle of the band, and whether the edge is tucked into the hair.
+    let rows: Vec<(f64, f64)> = if far { [(-6.5, 0.0), (6.5, 0.0)] } else { [(-6.5, 1.0), (-6.0, 0.0), (6.0, 0.0), (6.5, 1.0)] }
+    for r in rows {
+        for a in round {
+            let d = from_front(a)
+            let lat = 24.0 - 20.0 * d / 180.0
+            let out = 0.0300 + 0.0100 * smooth(d, 35.0, 85.0) + (if r.0 > 0.0 { 0.0015 } else { 0.0 })
+            let look = s.scalp(a, lat, 0.0).sub(HC).times(v3(1.0, 0.3, 1.0))
+            p.point(s.scalp(a, lat + r.0, if r.1 > 0.0 { 0.018 } else { out }), look, 1.0)
+        }
+    }
+    p.weave(0, rows.len(), round.len(), true) { _, _ => .Band }
+    let knot = s.scalp(180.0, 4.0, 0.044)
+    p.egg(knot, v3(0.016, 0.014, 0.012), .Band, if far { 2 } else { 4 }, if far { 4 } else { 6 }, NO_SPIN, 1.0, false)
+    for m in [-1.0f64, 1.0] {
+        let path: Vec<V3> = [knot, knot.add(v3(m * 0.022, -0.030, -0.030)), knot.add(v3(m * 0.040, -0.085, -0.036)), knot.add(v3(m * 0.046, -0.135, -0.022))]
+        p.lock(path, Cut { wide: 0.030, thick: 0.008, round: 0.3 }, TAIL, .Band, far)
+    }
+    move p
+}
+
+/// A plane in front of the face that bends back towards the temples.
+priv fn lens(s: Skull, x: f64, y: f64) -> (V3, V3) {
+    let z = s.face(0.0, EYE_Y, 0.0).0.z + 0.006 - 2.4 * std.f64.pow((x * HS).abs(), 2.1)
+    (v3(x * HS, CHIN + y * HS, z), v3(x * 3.0, 0.0, 1.0))
+}
+
+pub fn glasses(s: Skull, far: bool) -> Part {
+    let p = Part.new(.Head)
+    let n: u64 = if far { 8 } else { 14 }
+    for m in [-1.0f64, 1.0] {
+        let inner: Vec<(V3, V3)> = []
+        let outer: Vec<(V3, V3)> = []
+        for i in 0..=n {
+            let a = std.f64.TAU * (i % n).to_f64() / n.to_f64()
+            let x = 0.0320 * bow(sin(a), 0.72)
+            let y = 0.0275 * bow(cos(a), 0.72)
+            inner.push(lens(s, m * (EYE_X + 0.001) + x, EYE_Y + y))
+            outer.push(lens(s, m * (EYE_X + 0.001) + x * 1.15, EYE_Y + y * 1.15))
+        }
+        p.ribbon(inner, outer, .Ink)
+        // Temple arm.
+        let hinge = lens(s, m * 0.084, EYE_Y + 0.010).0
+        let look = v3(m, 0.0, 0.1)
+        let arm: Vec<V3> = [hinge, v3(m * 0.1235 * HS, hinge.y, 0.045), v3(m * 0.1255 * HS, CHIN + 0.131 * HS, -0.020)]
+        let half = v3(0.0, 0.0035, 0.0)
+        p.ribbon(arm.map { q => (q.add(half), look) }, arm.map { q => (q.sub(half), look) }, .Ink)
+    }
+    let xs = spread(-0.0150, 0.0150, 4)
+    p.ribbon(xs.map { x => lens(s, x, EYE_Y + 0.0105) }, xs.map { x => lens(s, x, EYE_Y + 0.0045) }, .Ink)
+    move p
+}

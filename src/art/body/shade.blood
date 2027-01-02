@@ -1,0 +1,85 @@
+/// Shade in corners: how open the sky is above every vertex. This is slow, so
+/// scripts/art/body/build.mjs works it out once and it travels with the game, a byte per vertex.
+namespace body
+
+priv struct Wall {
+    a: V3
+    ab: V3
+    ac: V3
+    mid: V3
+    size: f64
+}
+
+const RAYS: u64 = 72
+const REACH: f64 = 0.16
+
+/// Everything that can stand in the light.
+pub struct Scene { walls: Vec<Wall> }
+
+pub fn Scene.new() -> Scene { Scene { walls: [] } }
+
+pub fn Scene.add(mut scene: Scene, part: Part, both_sides: bool) {
+    for f in part.faces {
+        for t in 2..f.n {
+            scene.wall(part.p[f.at[0]], part.p[f.at[t - 1]], part.p[f.at[t]])
+            if both_sides {
+                let m = v3(-1.0, 1.0, 1.0)
+                scene.wall(part.p[f.at[0]].times(m), part.p[f.at[t - 1]].times(m), part.p[f.at[t]].times(m))
+            }
+        }
+    }
+}
+
+priv fn Scene.wall(mut scene: Scene, a: V3, b: V3, c: V3) {
+    let mid = a.add(b).add(c).scale(1.0 / 3.0)
+    let size = std.f64.max(a.sub(mid).length(), std.f64.max(b.sub(mid).length(), c.sub(mid).length()))
+    scene.walls.push(Wall { a, ab: b.sub(a), ac: c.sub(a), mid, size })
+}
+
+/// Distance along a ray to a wall, or REACH when it misses.
+priv fn Wall.hit(w: Wall, from: V3, run: V3) -> f64 {
+    let p = run.cross(w.ac)
+    let det = w.ab.dot(p)
+    if det.abs() < 0.000000000001 { return REACH }
+    let s = from.sub(w.a)
+    let u = s.dot(p) / det
+    if u < 0.0 || u > 1.0 { return REACH }
+    let q = s.cross(w.ab)
+    let v = run.dot(q) / det
+    if v < 0.0 || u + v > 1.0 { return REACH }
+    let t = w.ac.dot(q) / det
+    if t > 0.0 && t < REACH { t } else { REACH }
+}
+
+/// 1 in the open, lower in a fold or under a chin.
+pub fn Scene.sky(scene: Scene, p: V3, n: V3) -> f64 {
+    let from = p.add(n.scale(0.004))
+    let near: Vec<u64> = []
+    for i in 0..scene.walls.len() {
+        let w = scene.walls[i]
+        if w.mid.sub(from).length() < REACH + w.size { near.push(i) }
+    }
+    let side = n.cross(if n.y.abs() < 0.9 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) }).unit()
+    let up = side.cross(n)
+    let dark: f64 = 0.0
+    for i in 0..RAYS {
+        let u = (i.to_f64() + 0.5) / RAYS.to_f64()
+        let a = i.to_f64() * 2.399963
+        let r = u.sqrt()
+        let run = side.scale(r * cos(a)).add(up.scale(r * sin(a))).add(n.scale((1.0 - u).sqrt()))
+        let d = REACH
+        for k in near { d = std.f64.min(d, scene.walls[k].hit(from, run)) }
+        dark += 1.0 - d / REACH
+    }
+    1.0 - dark / RAYS.to_f64()
+}
+
+test "a floor under a roof is darker than one in the open" {
+    let roof = Part.new(.Head)
+    roof.box(v3(0.0, 0.05, 0.0), v3(0.4, 0.01, 0.4), .Skin, NO_SPIN)
+    let under = Scene.new()
+    under.add(roof, false)
+    let up = v3(0.0, 1.0, 0.0)
+    assert under.sky(v3(0.0, 0.0, 0.0), up) < 0.5
+    assert Scene.new().sky(v3(0.0, 0.0, 0.0), up) == 1.0
+}

@@ -1,0 +1,131 @@
+/// Small maths for the modelling tools. Metres, +Y up, +Z forward, the character's left is +X.
+namespace body
+
+/// A point or a direction.
+@derive(Copy)
+pub struct V3 {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+}
+
+pub fn v3(x: f64, y: f64, z: f64) -> V3 { V3 { x, y, z } }
+
+pub fn V3.add(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+
+pub fn V3.sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+
+pub fn V3.scale(a: V3, k: f64) -> V3 { v3(a.x * k, a.y * k, a.z * k) }
+
+/// Component by component.
+pub fn V3.times(a: V3, b: V3) -> V3 { v3(a.x * b.x, a.y * b.y, a.z * b.z) }
+
+pub fn V3.dot(a: V3, b: V3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+pub fn V3.cross(a: V3, b: V3) -> V3 {
+    v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+
+pub fn V3.length(a: V3) -> f64 { a.dot(a).sqrt() }
+
+pub fn V3.unit(a: V3) -> V3 { a.scale(1.0 / std.f64.max(a.length(), 0.000000001)) }
+
+/// `a` at 0, `b` at 1.
+pub fn V3.mix(a: V3, b: V3, t: f64) -> V3 { a.scale(1.0 - t).add(b.scale(t)) }
+
+pub fn rad(degrees: f64) -> f64 { degrees * std.f64.PI / 180.0 }
+
+/// 0 at `a`, 1 at `b`, eased. Works with `a > b`.
+pub fn smooth(x: f64, a: f64, b: f64) -> f64 {
+    let t = std.f64.clamp((x - a) / (b - a), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// A bump of height 1 round `c`.
+pub fn gauss(x: f64, c: f64, s: f64) -> f64 {
+    let d = (x - c) / s
+    std.f64.exp(-(d * d))
+}
+
+pub fn sin(x: f64) -> f64 { std.f64.sin(x) }
+
+pub fn cos(x: f64) -> f64 { std.f64.cos(x) }
+
+/// How far an angle in degrees lies from the front, 0 to 180.
+pub fn from_front(degrees: f64) -> f64 {
+    (std.f64.rem_euclid(degrees + 180.0, 360.0) - 180.0).abs()
+}
+
+/// Direction from an azimuth (from the front towards the left) and a latitude, in degrees.
+pub fn direction(az: f64, lat: f64) -> V3 {
+    let a = rad(az)
+    let l = rad(lat)
+    v3(sin(a) * cos(l), sin(l), cos(a) * cos(l))
+}
+
+/// `n` evenly spaced numbers from `a` to `b`, both included.
+pub fn spread(a: f64, b: f64, n: u64) -> Vec<f64> {
+    Vec.from_fn(n) { i => a + (b - a) * i.to_f64() / (n - 1).to_f64() }
+}
+
+/// `n` angles in degrees, `step` apart, from 0.
+pub fn turn(n: u64, step: f64) -> Vec<f64> {
+    Vec.from_fn(n) { i => i.to_f64() * step }
+}
+
+/// A rotation, kept as its three columns.
+pub struct Spin {
+    pub x: V3
+    pub y: V3
+    pub z: V3
+}
+
+pub const NO_SPIN: Spin = Spin {
+    x: V3 { x: 1.0, y: 0.0, z: 0.0 }
+    y: V3 { x: 0.0, y: 1.0, z: 0.0 }
+    z: V3 { x: 0.0, y: 0.0, z: 1.0 }
+}
+
+pub fn Spin.turn(r: Spin, v: V3) -> V3 {
+    r.x.scale(v.x).add(r.y.scale(v.y)).add(r.z.scale(v.z))
+}
+
+/// Turn round z, then x, then y. Radians.
+pub fn euler(x: f64, y: f64, z: f64) -> Spin {
+    Spin { x: about(NO_SPIN.x, x, y, z), y: about(NO_SPIN.y, x, y, z), z: about(NO_SPIN.z, x, y, z) }
+}
+
+priv fn about(v: V3, x: f64, y: f64, z: f64) -> V3 {
+    let a = v3(cos(z) * v.x - sin(z) * v.y, sin(z) * v.x + cos(z) * v.y, v.z)
+    let b = v3(a.x, cos(x) * a.y - sin(x) * a.z, sin(x) * a.y + cos(x) * a.z)
+    v3(cos(y) * b.x + sin(y) * b.z, b.y, cos(y) * b.z - sin(y) * b.x)
+}
+
+/// Repeatable random numbers, so the same curls grow on every phone.
+@derive(Copy)
+pub struct Dice { state: u64 }
+
+pub fn Dice.new(seed: u64) -> Dice { Dice { state: seed } }
+
+@overflow(wrap)
+pub fn Dice.between(mut d: Dice, a: f64, b: f64) -> f64 {
+    d.state = d.state * 6364136223846793005 + 1442695040888963407
+    let top = (d.state >> 40).to_f64() / 16777216.0
+    a + (b - a) * top
+}
+
+test "easing runs both ways and stops at the ends" {
+    assert smooth(0.0, 0.0, 1.0) == 0.0 && smooth(2.0, 0.0, 1.0) == 1.0
+    assert smooth(0.2, 1.0, 0.0) > smooth(0.8, 1.0, 0.0)
+}
+
+test "a turn keeps lengths" {
+    let r = euler(0.4, -1.1, 2.0)
+    let v = r.turn(v3(0.3, -2.0, 0.7))
+    assert (v.length() - v3(0.3, -2.0, 0.7).length()).abs() < 0.0000001
+}
+
+test "the front is 0 and the back is 180" {
+    assert from_front(0.0) == 0.0 && from_front(360.0) == 0.0
+    assert from_front(180.0) == 180.0 && from_front(-90.0) == 90.0 && from_front(270.0) == 90.0
+}

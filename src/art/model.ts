@@ -1,29 +1,10 @@
 /**
- * The character model made in Blender (art/character.blend), unpacked and dressed.
- *
- * modelData.ts holds every piece once: the head, each outfit, hair style and accessory, at two
- * levels of detail, with a colour slot per vertex instead of a colour. dressModel() picks the
- * pieces a look needs, paints the slots, bends the body to the build and mirrors the limbs.
+ * Dresses a character: picks the pieces a look needs, paints their colour slots, bends the body to
+ * the build and mirrors the limbs. The pieces themselves come from bodyLoader.ts.
  */
 import * as THREE from 'three';
-import { MODEL, MODEL_DATA } from './modelData';
+import { STEPS, bodyNames, piece } from './bodyLoader';
 import { BUILD_DIMS, MODEL_BONES, type BuildDims } from './skeleton';
-
-/** Bytes per vertex in the packed data: position, normal, outline, slot, shade, edge, bones, weights. */
-const STRIDE_BYTES = 6 + 3 + 3 + 1 + 1 + 1 + 4 + 4;
-
-interface Piece {
-  vertices: number;
-  position: Int16Array;
-  normal: Int8Array;
-  hull: Int8Array;
-  slot: Uint8Array;
-  shade: Uint8Array;
-  edge: Uint8Array;
-  bones: Uint8Array;
-  weights: Uint8Array;
-  index: Uint16Array;
-}
 
 /** What a colour slot is painted with. */
 export interface Paint {
@@ -34,46 +15,6 @@ export interface Paint {
   /** How much of the baked corner shade shows, per channel. */
   shade: readonly [number, number, number];
 }
-
-let raw: ArrayBuffer | null = null;
-const pieces = new Map<string, Piece>();
-
-function unpack(): ArrayBuffer {
-  if (raw) return raw;
-  const text = atob(MODEL_DATA);
-  const bytes = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
-  raw = bytes.buffer;
-  return raw;
-}
-
-function piece(name: string, level: number): Piece {
-  const key = `${name}|${level}`;
-  let p = pieces.get(key);
-  if (p) return p;
-  const part = MODEL.parts[name];
-  if (!part) throw new Error(`[art] the model has no part called ${name}`);
-  const [at, n, count] = part.detail[level];
-  const buffer = unpack();
-  const o = at;
-  p = {
-    vertices: n,
-    position: new Int16Array(buffer, o, n * 3),
-    normal: new Int8Array(buffer, o + n * 6, n * 3),
-    hull: new Int8Array(buffer, o + n * 9, n * 3),
-    slot: new Uint8Array(buffer, o + n * 12, n),
-    shade: new Uint8Array(buffer, o + n * 13, n),
-    edge: new Uint8Array(buffer, o + n * 14, n),
-    bones: new Uint8Array(buffer, o + n * 15, n * 4),
-    weights: new Uint8Array(buffer, o + n * 19, n * 4),
-    index: new Uint16Array(buffer, o + n * STRIDE_BYTES + ((n * STRIDE_BYTES) & 1), count),
-  };
-  pieces.set(key, p);
-  return p;
-}
-
-/** Names of the colour slots, in the order of the indices in the data. */
-export const SLOTS: readonly string[] = MODEL.slots;
 
 /** Bone on the other side of the body. */
 const OTHER_SIDE = MODEL_BONES.map((name) => {
@@ -114,8 +55,11 @@ function bendFor(bone: string, y: number, d: BuildDims): void {
   }
 }
 
+/** True for a piece that exists once and is mirrored to the right side. */
+const isMirrored = (name: string): boolean => bodyNames().pieces.some((p) => p.name === name && p.mirror);
+
 /**
- * One geometry from a list of parts. `paint` has one entry per slot of SLOTS. Level 0 is the
+ * One geometry from a list of parts. `paint` has one entry per colour slot of bodyNames(). Level 0 is the
  * detailed model, level 1 the light one.
  *
  * Triangles that carry an outline come first and form group 0. The rest (eyes, mouth, linings)
@@ -126,7 +70,7 @@ export function dressModel(parts: readonly string[], paint: readonly Paint[], di
   let indices = 0;
   for (const name of parts) {
     const p = piece(name, level);
-    const k = MODEL.parts[name].mirror ? 2 : 1;
+    const k = isMirrored(name) ? 2 : 1;
     vertices += p.vertices * k;
     indices += p.index.length * k;
   }
@@ -140,14 +84,15 @@ export function dressModel(parts: readonly string[], paint: readonly Paint[], di
   const mats = new Float32Array(vertices);
   const index = new Uint16Array(indices);
   const plain = dims === BUILD_DIMS.normal;
-  const inv = 1 / MODEL.scale;
+  const inv = 1 / STEPS;
   let v = 0;
   let q = 0;
   let end = indices;
 
   for (const name of parts) {
     const p = piece(name, level);
-    for (let side = 1; side >= (MODEL.parts[name].mirror ? -1 : 1); side -= 2) {
+    const last = isMirrored(name) ? -1 : 1;
+    for (let side = 1; side >= last; side -= 2) {
       const first = v;
       for (let i = 0; i < p.vertices; i++, v++) {
         const i3 = i * 3, i4 = i * 4, v3 = v * 3, v4 = v * 4;

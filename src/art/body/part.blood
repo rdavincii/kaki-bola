@@ -1,0 +1,184 @@
+/// A piece of the body: points, normals, faces and colour slots.
+namespace body
+
+/// What a face is painted with. The game fills the slots from each character's own look.
+@derive(Copy, Eq, std.arena.Ordinal)
+pub enum Slot {
+    Skin, SkinDark, Lip, Hair, HairLight, Scalp, Brow, White, Ink, Iris, IrisLight, Top, TopDark, Trim,
+    Bottom, BottomDark, Sock, Boot, Sole, Flash, Strap, Cap, Brim, Button, Songkok, SongkokTop, Band,
+    Cuff, Stripe, LegStripe, Whistle, Cord
+}
+
+/// Names of the slots for the game, in the order of the enum.
+pub const SLOTS: [str; 32] = [
+    "skin", "skin_dark", "lip", "hair", "hair_light", "scalp", "brow", "white", "ink", "iris", "iris_light", "top", "top_dark", "trim",
+    "bottom", "bottom_dark", "sock", "boot", "sole", "flash", "strap", "cap", "brim", "button", "songkok", "songkok_top", "band",
+    "cuff", "stripe", "leg_stripe", "whistle", "cord",
+]
+
+/// Number of the slot in `SLOTS`.
+pub fn Slot.id(s: Slot) -> u64 { std.arena.Ordinal.index(s) }
+
+/// Three or four corners.
+@derive(Copy)
+pub struct Face {
+    pub at: [u64; 4]
+    pub n: u64
+    pub slot: Slot
+}
+
+pub struct Part {
+    pub p: Vec<V3>
+    pub n: Vec<V3>
+    /// Strength of the dark outline, 0 for none.
+    pub edge: Vec<f64>
+    pub faces: Vec<Face>
+    pub wear: Wear
+    /// True for a layer nobody asked for: it stays empty.
+    pub skip: bool
+}
+
+pub fn Part.new(wear: Wear) -> Part { Part { p: [], n: [], edge: [], faces: [], wear, skip: false } }
+
+pub fn Part.point(mut part: Part, p: V3, n: V3, edge: f64) -> u64 {
+    part.p.push(p)
+    part.n.push(n.unit())
+    part.edge.push(edge)
+    part.p.len() - 1
+}
+
+/// Adds a face. It looks the way its normals point, whatever order it was written in.
+priv fn Part.face(mut part: Part, at: [u64; 4], n: u64, slot: Slot) {
+    let area = v3(0.0, 0.0, 0.0)
+    let look = area
+    for i in 0..n {
+        area = area.add(part.p[at[i]].cross(part.p[at[(i + 1) % n]]))
+        look = look.add(part.n[at[i]])
+    }
+    let q = at
+    if area.dot(look) < 0.0 {
+        for i in 0..n { q[i] = at[n - 1 - i] }
+    }
+    part.faces.push(Face { at: q, n, slot })
+}
+
+pub fn Part.tri(mut part: Part, a: u64, b: u64, c: u64, slot: Slot) { part.face([a, b, c, 0], 3, slot) }
+
+pub fn Part.quad(mut part: Part, a: u64, b: u64, c: u64, d: u64, slot: Slot) { part.face([a, b, c, d], 4, slot) }
+
+/// Faces between rows of points that start at `base`. Closed rows join their last point to their first.
+pub fn Part.weave(mut part: Part, base: u64, rows: u64, cols: u64, closed: bool, slot: (u64, u64) -> Slot) {
+    let m = if closed { cols } else { cols - 1 }
+    for i in 0..(rows - 1) {
+        for j in 0..m {
+            let a = base + i * cols
+            let k = (j + 1) % cols
+            part.quad(a + j, a + k, a + cols + k, a + cols + j, slot(i, j))
+        }
+    }
+}
+
+/// A fan of faces between a ring of `n` points at `base` and the point `mid`.
+pub fn Part.fan(mut part: Part, base: u64, n: u64, mid: u64, slot: Slot) {
+    for j in 0..n { part.tri(base + j, base + (j + 1) % n, mid, slot) }
+}
+
+/// How the ends of a tube are closed, and whether it is a lining that looks inwards.
+@derive(Copy)
+pub struct Ends {
+    pub lo: Option<Slot> = .None
+    pub hi: Option<Slot> = .None
+    pub lining: bool = false
+}
+
+/// Samples a tube at key levels and angles in degrees from the front towards the left. `edge` is
+/// the outline per level, empty for a full line everywhere.
+pub fn Part.tube(mut part: Part, t: Tube, levels: [f64], angles: [f64], edge: [f64], ends: Ends, slot: (u64, u64) -> Slot) {
+    let cols = angles.len()
+    let rows = levels.len()
+    let base = part.p.len()
+    for i in 0..rows {
+        let e = if edge.len() > 0 { edge[i] } else { 1.0 }
+        for a in angles {
+            let n = t.normal(levels[i], rad(a))
+            part.point(t.point(levels[i], rad(a)), if ends.lining { n.scale(-1.0) } else { n }, e)
+        }
+    }
+    part.weave(base, rows, cols, true, slot)
+    if ends.lo is .Some(s) { part.lid(base, cols, -t.up, s) }
+    if ends.hi is .Some(s) { part.lid(base + (rows - 1) * cols, cols, t.up, s) }
+}
+
+/// Closes a ring of a tube with a flat lid that looks up (1) or down (-1).
+priv fn Part.lid(mut part: Part, ring: u64, cols: u64, look: f64, slot: Slot) {
+    let base = part.p.len()
+    let n = v3(0.0, look, 0.0)
+    let e = part.edge[ring]
+    let mid = v3(0.0, 0.0, 0.0)
+    for j in 0..cols {
+        let p = part.p[ring + j]
+        part.point(p, n, e)
+        mid = mid.add(p)
+    }
+    let c = part.point(mid.scale(1.0 / cols.to_f64()), n, e)
+    part.fan(base, cols, c, slot)
+}
+
+/// An egg with radii `r`, turned by `spin`. `puff` shades it as part of the ball of hair.
+pub fn Part.egg(mut part: Part, c: V3, r: V3, slot: Slot, rows: u64, cols: u64, spin: Spin, edge: f64, puff: bool) {
+    if part.skip { return }
+    let base = part.p.len()
+    for i in 0..=rows {
+        let lat = -90.0 + 180.0 * i.to_f64() / rows.to_f64()
+        let shift = if rows == 4 && i % 2 == 1 { 0.5 } else { 0.0 }
+        for j in 0..cols {
+            let d = direction(360.0 * (j.to_f64() + shift) / cols.to_f64(), lat)
+            let p = c.add(spin.turn(d.times(r)))
+            let n = spin.turn(v3(d.x / r.x, d.y / r.y, d.z / r.z).unit())
+            part.point(p, if puff { n.scale(0.55).add(p.sub(HC).unit().scale(0.45)) } else { n }, edge)
+        }
+    }
+    part.weave(base, rows + 1, cols, true) { _, _ => slot }
+}
+
+pub fn Part.box(mut part: Part, c: V3, size: V3, slot: Slot, spin: Spin) {
+    let axes: [V3; 3] = [v3(size.x / 2.0, 0.0, 0.0), v3(0.0, size.y / 2.0, 0.0), v3(0.0, 0.0, size.z / 2.0)]
+    for a in 0..3 {
+        for s in [-1.0f64, 1.0] {
+            let n = spin.turn(axes[a].scale(s))
+            let u = spin.turn(axes[(a + 1) % 3])
+            let v = spin.turn(axes[(a + 2) % 3])
+            let m = c.add(n)
+            let b = part.point(m.sub(u).sub(v), n, 1.0)
+            part.point(m.add(u).sub(v), n, 1.0)
+            part.point(m.add(u).add(v), n, 1.0)
+            part.point(m.sub(u).add(v), n, 1.0)
+            part.quad(b, b + 1, b + 2, b + 3, slot)
+        }
+    }
+}
+
+/// A ribbon between two rows of (point, normal) of the same length, without an outline.
+pub fn Part.ribbon(mut part: Part, a: [(V3, V3)], b: [(V3, V3)], slot: Slot) {
+    let base = part.p.len()
+    for q in a { part.point(q.0, q.1, 0.0) }
+    for q in b { part.point(q.0, q.1, 0.0) }
+    part.weave(base, 2, a.len(), false) { _, _ => slot }
+}
+
+/// A flat shape sewn on: the ring of its edge and its middle, without an outline.
+pub fn Part.patch(mut part: Part, ring: [(V3, V3)], mid: (V3, V3), slot: Slot) {
+    let base = part.p.len()
+    for q in ring { part.point(q.0, q.1, 0.0) }
+    let c = part.point(mid.0, mid.1, 0.0)
+    part.fan(base, ring.len(), c, slot)
+}
+
+test "faces look the way their normals point" {
+    let p = Part.new(.Head)
+    let n = v3(0.0, 1.0, 0.0)
+    for c in [v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), v3(1.0, 0.0, 1.0), v3(0.0, 0.0, 1.0)] { p.point(c, n, 1.0) }
+    p.quad(0, 1, 2, 3, .Skin)
+    p.quad(3, 2, 1, 0, .Skin)
+    assert p.faces[0].at[0] == p.faces[1].at[0]
+}

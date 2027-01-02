@@ -14,8 +14,8 @@ writing anything.
   Offline, single-player. It will be wrapped with Capacitor later, so no network requests
   at runtime and no CDN assets.
 - **Look**: anime characters in real surroundings. See "The look" below. Geometry and every
-  texture are generated in code, except the characters, which are modelled in Blender. The game
-  itself loads no model or texture files.
+  texture are generated in code. The characters are built by a module written in Blood. The game
+  loads no model or texture files.
 - **World**: Taman Harmoni, a fictional Malaysian neighbourhood: kampung court, mamak stall,
   park, a block of flats, school field, the rival crew's steel cage under a flyover.
   Third-person camera in free roam.
@@ -91,7 +91,7 @@ through `ctx` (its APIs and the event bus) and read the shared data files.
 | `src/core/`, `src/data/`, `src/main.ts`, `src/match/types.ts` | Technical Director | contracts, engine, input, save, palette, data |
 | `src/render/` | Rendering | `createRenderPipeline(renderer, quality): RenderPipeline` (called by the engine only) |
 | `src/shading/` | Shading | `initShading`, `setShadingQuality`, `tickShading`, `createSurfaceMaterial`, `createSkyDome`, `createEnvironment`, `createWater` (called by `core/gfx` only) |
-| `src/art/` | Art | `createArt(ctx): ArtApi`, `createShowcaseScene(ctx): ShowcaseScene` |
+| `src/art/` | Art | `loadArt(): Promise<void>`, `createArt(ctx): ArtApi`, `createShowcaseScene(ctx): ShowcaseScene` |
 | `src/world/` | World | `createRoamScene(ctx): GameScene<RoamParams>` |
 | `src/match/` (not `ai.ts`, not `types.ts`) | Gameplay: match systems | `createMatchScene(ctx): GameScene<MatchSetup>` |
 | `src/match/ai.ts`, `src/match/ai/` | Gameplay: AI | `createAi(opts): AiBrain` |
@@ -132,8 +132,7 @@ Shared files to read (never edit):
    `@fontsource/rubik`, `typescript` 5.9, `vite` 8, `tsx`.
 6. Do not start a dev server, do not run `vite build`, do not open a browser. Other
    departments are working in the same folder at the same time.
-7. No network requests, no external URLs, no asset files. Everything is generated in code. The
-   one exception is the character model, see "The character model" below.
+7. No network requests, no external URLs, no asset files. Everything is generated in code.
 8. Other departments' modules are placeholders that throw until they finish. Code against
    the contract, not against what is in their folder today.
 
@@ -169,29 +168,36 @@ Shared files to read (never edit):
 
 ## The character model
 
-The characters are modelled and rigged in Blender 5.3. `art/character.blend` holds every piece
-once: head, outfits, hair styles, accessories, each at two levels of detail. A material's name is a
-colour slot, which the game paints from the character's look.
+The characters are written in [Blood](https://blood-lang.org), a systems language that compiles to
+WebAssembly. The source is `src/art/body`. The game runs the compiled module, which builds a piece
+(head, outfit, hair style, accessory, each at two levels of detail) the first time a look needs it.
 
-- `scripts/art/blender/build_character.py` builds the `.blend` (tools in `kit.py`).
-- `scripts/art/blender/export_character.py` turns the `.blend` into `src/art/modelData.ts`, with the
-  shade in corners worked out per vertex. Never edit that file by hand.
-- `scripts/art/blender/preview.py` renders contact sheets.
-- `src/art/model.ts` unpacks the data and bends it to the build. `src/art/characterGeometry.ts` says
+- `maths`, `spline`, `tube`, `part`: the modelling tools. A `Tube` is a surface round a vertical axis
+  written as a table of rings; a `Part` collects points, faces and colour slots.
+- `head`, `limbs`, `clothes`, `hair`, `gear`: the pieces. `frame`: joints and bone weights.
+- `mesh`: packs a piece for the game. `shade`: shade in corners. `body`: the list of pieces and the
+  exports.
+- `src/art/bodyModule.ts` holds the compiled module. Never edit it by hand.
+- `src/art/bodyLoader.ts` is the only door to the module. `loadArt()` compiles it at boot.
+  `src/art/model.ts` paints a look and bends it to the build. `src/art/characterGeometry.ts` says
   which pieces and colours a look gets.
 
-Change the shape in `build_character.py` and run both, or edit the `.blend` by hand and run only the
-export: building again replaces the `.blend`. A `.blend` saved by hand remembers a folder path of
-your computer, user name included, and the repository is public: check before committing one.
+After a change in `src/art/body`, build and check:
 
 ```
-blender --background --python scripts/art/blender/build_character.py
-blender --background art/character.blend --python scripts/art/blender/export_character.py
+node scripts/art/body/build.mjs
+npx tsx scripts/art/body.ts
 ```
 
-The joint heights stand both at the top of `build_character.py` and in `src/art/skeleton.ts`: keep
-them the same. The detailed model (about 6,500 triangles) goes to the characters nearest to the
-camera: all six in a match, two in town. The limits are in `TUNING` in `src/art/cel.ts`.
+Building needs Blood 0.0.27 and `wasm-ld`, which comes with LLVM. Playing, and building the game with
+Vite, need neither. Blood is a pre-alpha language: a newer version may refuse this source. In
+`src/art/body`, `blood check`, `blood lint` and `blood test` check the source itself, and
+`blood guide` explains the language.
+
+The joint heights stand both in `frame.blood` and in `src/art/skeleton.ts`: `scripts/art/body.ts`
+fails when they differ, or when the module is older than its source. The detailed model (about 6,500
+triangles) goes to the characters nearest to the camera: all six in a match, two in town. The limits
+are in `TUNING` in `src/art/cel.ts`.
 
 ## Phone budget
 

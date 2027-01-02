@@ -1,5 +1,5 @@
 /**
- * The geometry of a character from its CharacterLook: which pieces of the Blender model it
+ * The geometry of a character from its CharacterLook: which pieces of the model it
  * wears and what colour each slot gets. One merged, skinned geometry per look and level of
  * detail, so the whole body is a single draw call.
  *
@@ -10,7 +10,8 @@ import * as THREE from 'three';
 import type { Accessory, Build, CharacterLook, HairStyle, Outfit } from '../core/contracts';
 import { colorDistance, luminance, mixColor, shade } from './builder';
 import { MAT_CLOTH, MAT_HAIR, MAT_SKIN } from './cel';
-import { SLOTS, dressModel, type Paint } from './model';
+import { bodyNames } from './bodyLoader';
+import { dressModel, type Paint } from './model';
 import { BUILD_DIMS } from './skeleton';
 
 const INK = 0x1b1a2e;
@@ -183,7 +184,7 @@ const HAIR_SLOTS = new Set(['hair', 'hair_light']);
 
 function paintFor(l: ResolvedLook): Paint[] {
   const colors = colorsFor(l);
-  return SLOTS.map((name) => {
+  return bodyNames().slots.map((name) => {
     const hex = colors[name];
     if (hex === undefined) throw new Error(`[art] no colour for the slot ${name}`);
     const skin = SKIN_SLOTS.has(name);

@@ -1,0 +1,226 @@
+/// Arms, hands, legs and feet. Everything here is the left side: the game mirrors it.
+namespace body
+
+pub fn arm(far: bool) -> Part {
+    let p = Part.new(.Arm)
+    let t = Tube.new([
+        [0.806, 0.0225, 0.0285, 0.0285, SX, 0.002, 2.0], [0.855, 0.0265, 0.0330, 0.0315, SX, 0.002, 2.0],
+        [0.920, 0.0345, 0.0395, 0.0375, SX, 0.001, 2.0], [0.975, 0.0405, 0.0425, 0.0400, SX, 0.001, 2.0],
+        [1.020, 0.0395, 0.0390, 0.0395, SX, -0.001, 2.0], [1.055, 0.0380, 0.0370, 0.0410, SX, -0.002, 2.0],
+        [1.095, 0.0390, 0.0405, 0.0400, SX, 0.0, 2.0], [1.155, 0.0430, 0.0480, 0.0455, SX, 0.001, 2.0],
+        [1.205, 0.0450, 0.0490, 0.0480, SX, 0.0, 2.0], [1.235, 0.0430, 0.0470, 0.0460, SX, 0.0, 2.0],
+    ], .Plain)
+    // The detailed one ends a little way up the sleeve.
+    if far { p.tube(t, [0.0, 2.5, 4.4, 5.6, 7.0, 9.0], turn(6, 60.0), [], Ends {}) { _, _ => .Skin } }
+    else { p.tube(t, [0.0, 1.0, 2.0, 3.0, 4.0, 4.5, 5.0, 5.5, 6.0, 6.8], turn(10, 36.0), [], Ends {}) { _, _ => .Skin } }
+    move p
+}
+
+/// Hands are laid out round the wrist at 0: down is -Y, the palm looks to -X, the thumb is on +Z.
+priv fn in_hand(p: V3) -> V3 { p.scale(1.06).add(v3(SX, 0.815, 0.003)) }
+
+/// A finger: rings round a bent line, closed by a round tip.
+priv fn Part.finger(mut part: Part, line: [V3], radii: [f64], sides: u64) {
+    let d = along(line)
+    let n = line.len()
+    let base = part.p.len()
+    for i in 0..n {
+        let t = d[i].unit()
+        let u = t.cross(v3(1.0, 0.0, 0.0)).unit()
+        let v = u.cross(t)
+        for j in 0..sides {
+            let a = std.f64.TAU * j.to_f64() / sides.to_f64()
+            let out = u.scale(cos(a)).add(v.scale(sin(a)))
+            // The last ring rounds over towards the tip.
+            let look = if i + 1 == n { out.add(t.scale(0.7)) } else { out }
+            part.point(in_hand(line[i].add(out.scale(radii[i]))), look, 1.0)
+        }
+    }
+    part.weave(base, n, sides, true) { _, _ => .Skin }
+    let t = d[n - 1].unit()
+    let tip = part.point(in_hand(line[n - 1].add(t.scale(radii[n - 1] * 0.72))), t, 1.0)
+    part.fan(base + (n - 1) * sides, sides, tip, .Skin)
+}
+
+/// Place across the palm, length and curl of the four fingers.
+const FINGERS: [[f64; 3]; 4] = [[0.0270, 0.066, 0.016], [0.0092, 0.075, 0.018], [-0.0088, 0.071, 0.020], [-0.0262, 0.057, 0.022]]
+
+/// A relaxed hand.
+pub fn hand(far: bool) -> Part {
+    let p = Part.new(.Hand)
+    let palm = Tube.new([
+        [0.732, 0.0070, 0.0300, 0.0300, SX + 0.0020, 0.003, 2.3],
+        [0.746, 0.0128, 0.0362, 0.0362, SX + 0.0030, 0.003, 2.4],
+        [0.770, 0.0150, 0.0365, 0.0360, SX + 0.0028, 0.003, 2.4],
+        [0.795, 0.0165, 0.0325, 0.0318, SX + 0.0015, 0.003, 2.2],
+        [0.812, 0.0212, 0.0282, 0.0282, SX, 0.002, 2.0],
+        [0.838, 0.0150, 0.0210, 0.0210, SX, 0.002, 2.0],
+    ], .Plain)
+    if far {
+        // A mitten and a thumb.
+        let mitten = Tube.new([
+            [0.664, 0.0100, 0.0240, 0.0240, SX - 0.0210, 0.003, 2.2], [0.710, 0.0155, 0.0355, 0.0360, SX - 0.0050, 0.003, 2.3],
+            [0.760, 0.0210, 0.0375, 0.0365, SX + 0.0030, 0.003, 2.3], [0.834, 0.0180, 0.0240, 0.0240, SX, 0.003, 2.0],
+        ], .Plain)
+        p.tube(mitten, [0.0, 1.0, 2.0, 3.0], turn(4, 90.0), [], Ends { lo: .Some(.Skin) }) { _, _ => .Skin }
+        p.finger([v3(-0.004, -0.018, 0.022), v3(-0.015, -0.068, 0.046)], [0.0140, 0.0085], 3)
+        return move p
+    }
+    p.tube(palm, [0.0, 1.0, 2.0, 3.0, 4.6], turn(8, 45.0), [], Ends {}) { _, _ => .Skin }
+    for f in FINGERS {
+        let z = f[0]
+        let l = f[1]
+        p.finger([
+            v3(0.0030, -0.044, z * 0.96),
+            v3(-0.0020, -0.066 - l * 0.45, z * 1.03),
+            v3(-0.0020 - f[2], -0.066 - l * 0.93, z * 0.97),
+        ], [0.0070, 0.0102, 0.0080], 5)
+    }
+    p.finger([v3(0.000, -0.006, 0.012), v3(-0.010, -0.044, 0.041), v3(-0.017, -0.078, 0.046)], [0.0110, 0.0122, 0.0088], 5)
+    move p
+}
+
+pub fn knee(far: bool) -> Part {
+    let p = Part.new(.Leg)
+    let t = Tube.new([
+        [0.315, 0.0490, 0.0480, 0.0600, HX + 0.002, -0.004, 2.0], [0.372, 0.0470, 0.0465, 0.0560, HX + 0.001, -0.004, 2.0],
+        [0.420, 0.0470, 0.0520, 0.0490, HX, -0.001, 2.0], [0.465, 0.0495, 0.0590, 0.0470, HX, 0.0, 2.15],
+        [0.505, 0.0530, 0.0570, 0.0530, HX, 0.0, 2.0], [0.560, 0.0625, 0.0660, 0.0640, HX + 0.002, 0.0, 2.0],
+        [0.640, 0.0700, 0.0740, 0.0750, HX + 0.002, 0.0, 2.0],
+    ], .Plain)
+    // From inside the sock to a little way up the shorts.
+    if far { p.tube(t, [0.0, 1.6, 2.8, 4.0, 6.0], turn(6, 60.0), [0.0, 1.0, 1.0, 1.0, 1.0], Ends {}) { _, _ => .Skin } }
+    else { p.tube(t, [1.0, 1.6, 2.4, 3.0, 3.5, 4.0, 5.0, 5.5], turn(10, 36.0), [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], Ends {}) { _, _ => .Skin } }
+    move p
+}
+
+pub fn sock(far: bool) -> Part {
+    let p = Part.new(.Leg)
+    let t = Tube.new([
+        [0.075, 0.0345, 0.0400, 0.0430, HX, 0.0, 2.0], [0.120, 0.0340, 0.0370, 0.0420, HX, 0.0, 2.0],
+        [0.170, 0.0395, 0.0395, 0.0510, HX, -0.003, 2.0], [0.235, 0.0530, 0.0480, 0.0690, HX + 0.003, -0.005, 2.0],
+        [0.295, 0.0565, 0.0515, 0.0740, HX + 0.004, -0.006, 2.0], [0.338, 0.0530, 0.0515, 0.0665, HX + 0.002, -0.004, 2.0],
+        [0.342, 0.0560, 0.0550, 0.0695, HX + 0.002, -0.004, 2.0], [0.374, 0.0540, 0.0540, 0.0655, HX + 0.001, -0.004, 2.0],
+        [0.379, 0.0480, 0.0475, 0.0570, HX + 0.001, -0.004, 2.0],
+    ], .Plain)
+    if far {
+        p.tube(t, [0.0, 1.0, 3.0, 4.5, 6.0, 8.0], turn(6, 60.0), [0.0, 1.0, 1.0, 1.0, 1.0, 0.0], Ends {}) { i, _ => if i == 4 { .Trim } else { .Sock } }
+    } else {
+        p.tube(t, [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], turn(10, 36.0), [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0], Ends {}) { i, _ =>
+            if i == 5 || i == 6 { .Trim } else { .Sock }
+        }
+    }
+    move p
+}
+
+/// Middle of the face between two columns, as an angle from the front.
+pub fn face_side(angles: [f64], j: u64) -> f64 {
+    let a = angles[j]
+    from_front(a + std.f64.rem_euclid(angles[(j + 1) % angles.len()] - a, 360.0) / 2.0)
+}
+
+/// The slanted lines on the side of a boot: angle at the bottom, at the top, width.
+const FLASHES: [[f64; 3]; 2] = [[58.0, 92.0, 9.0], [80.0, 108.0, 7.0]]
+
+pub fn boot(far: bool) -> Part {
+    let p = Part.new(.Boot)
+    let t = Tube.new([
+        [0.000, 0.0440, 0.1290, 0.1270, HX, 0.053, 2.6], [0.008, 0.0515, 0.1390, 0.1370, HX, 0.053, 2.6],
+        [0.030, 0.0530, 0.1415, 0.1390, HX, 0.053, 2.6], [0.0325, 0.0485, 0.1360, 0.1340, HX, 0.053, 2.6],
+        [0.050, 0.0500, 0.1310, 0.1340, HX, 0.051, 2.5], [0.070, 0.0480, 0.1100, 0.1320, HX, 0.046, 2.4],
+        [0.090, 0.0445, 0.0770, 0.1210, HX, 0.036, 2.25], [0.110, 0.0425, 0.0570, 0.0930, HX, 0.016, 2.15],
+        [0.128, 0.0455, 0.0570, 0.0750, HX, 0.003, 2.05], [0.137, 0.0425, 0.0530, 0.0700, HX, 0.003, 2.0],
+    ], .Shoe)
+    let ends = Ends { lo: .Some(.Sole), hi: .Some(.Boot) }
+    if far {
+        p.tube(t, [0.0, 1.5, 2.9, 4.5, 6.2, 9.0], [0.0, 32.0, 90.0, 148.0, 180.0, 212.0, 270.0, 328.0], [], ends) { i, _ =>
+            if i == 0 { .Sole } else if i == 4 { .Flash } else { .Boot }
+        }
+        return move p
+    }
+    let round: [f64; 18] = [0.0, 14.0, 30.0, 48.0, 68.0, 90.0, 112.0, 134.0, 157.0, 180.0, 203.0, 226.0, 248.0, 270.0, 292.0, 312.0, 330.0, 346.0]
+    p.tube(t, [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0], round, [], ends) { i, j =>
+        if i <= 1 { .Sole }
+        else if i == 8 || ((i == 5 || i == 6) && face_side(round, j) > 156.0) { .Flash }
+        else { .Boot }
+    }
+    // Laces over the instep.
+    for l in [5.05f64, 5.75, 6.45] {
+        let wide = 1.0 + 0.35 * (l - 5.0)
+        let a: Vec<(V3, V3)> = []
+        let b: Vec<(V3, V3)> = []
+        for w in [-34.0f64, -14.0, 14.0, 34.0] {
+            a.push(t.sewn(l - 0.17, w * wide, 0.0022))
+            b.push(t.sewn(l + 0.17, w * wide, 0.0022))
+        }
+        p.ribbon(a, b, .Sole)
+    }
+    for side in [-1.0f64, 1.0] {
+        for f in FLASHES {
+            let a: Vec<(V3, V3)> = []
+            let b: Vec<(V3, V3)> = []
+            for i in 0..4 {
+                let k = i.to_f64() / 3.0
+                let l = 3.1 + 3.2 * k
+                let w = f[0] + (f[1] - f[0]) * k
+                a.push(t.sewn(l, side * (w - f[2] / 2.0), 0.0016))
+                b.push(t.sewn(l, side * (w + f[2] / 2.0), 0.0016))
+            }
+            p.ribbon(a, b, .Flash)
+        }
+    }
+    move p
+}
+
+/// Point and normal a little above a tube, for things sewn on to it. Angle in degrees.
+pub fn Tube.sewn(t: Tube, level: f64, degrees: f64, lift: f64) -> (V3, V3) {
+    let n = t.normal(level, rad(degrees))
+    (t.point(level, rad(degrees)).add(n.scale(lift)), n)
+}
+
+pub fn sandal(far: bool) -> Part {
+    let p = Part.new(.Sandal)
+    let round: Vec<f64> = if far { [0.0, 40.0, 90.0, 150.0, 210.0, 270.0, 320.0] }
+        else { [0.0, 20.0, 42.0, 66.0, 90.0, 120.0, 150.0, 180.0, 210.0, 240.0, 270.0, 294.0, 318.0, 340.0] }
+    let sole = Tube.new([
+        [0.0, 0.0440, 0.1330, 0.1310, HX, 0.050, 2.5], [0.020, 0.0450, 0.1345, 0.1325, HX, 0.050, 2.5], [0.0205, 0.0400, 0.1290, 0.1270, HX, 0.050, 2.5],
+    ], .Shoe)
+    let steps: Vec<f64> = if far { [0.0, 1.0] } else { [0.0, 1.0, 2.0] }
+    p.tube(sole, steps, round, [], Ends { lo: .Some(.Strap), hi: .Some(.Strap) }) { _, _ => .Strap }
+    let foot = Tube.new([
+        [0.019, 0.0360, 0.1230, 0.1170, HX, 0.048, 2.4], [0.036, 0.0365, 0.1180, 0.1180, HX, 0.046, 2.35], [0.054, 0.0345, 0.0900, 0.1140, HX, 0.042, 2.25],
+        [0.074, 0.0320, 0.0600, 0.1020, HX, 0.032, 2.15], [0.098, 0.0310, 0.0400, 0.0680, HX, 0.010, 2.05], [0.150, 0.0330, 0.0370, 0.0440, HX, 0.0, 2.0],
+    ], .Shoe)
+    let levels: Vec<f64> = if far { [0.0, 1.5, 3.0, 5.0] } else { [0.0, 1.0, 2.0, 3.0, 4.0, 5.0] }
+    p.tube(foot, levels, round, [], Ends {}) { _, _ => .Skin }
+
+    let xs: [f64; 9] = [-0.043, -0.0385, -0.030, -0.015, 0.0, 0.015, 0.030, 0.0385, 0.043]
+    let straps: Vec<(f64, f64)> = if far { [(0.064, 0.106)] } else { [(0.066, 0.106), (0.022, 0.044)] }
+    for band in straps {
+        let a: Vec<(V3, V3)> = []
+        let b: Vec<(V3, V3)> = []
+        for i in 0..9 {
+            let x = xs[i]
+            let n = v3(x * 26.0, 0.85, 0.25).unit()
+            let ends = i == 0 || i == 8
+            a.push((v3(HX + x, if ends { 0.018 } else { strap_height(foot, x, band.1) }, band.1), n))
+            b.push((v3(HX + x, if ends { 0.018 } else { strap_height(foot, x, band.0) }, band.0), n))
+        }
+        p.ribbon(a, b, .Strap)
+    }
+    move p
+}
+
+/// Height of a strap over the foot at (x, z).
+priv fn strap_height(foot: Tube, x: f64, z: f64) -> f64 {
+    let top: f64 = 0.019
+    let end = foot.place(foot.last())
+    for i in 0..260 {
+        let r = foot.ring(end * i.to_f64() / 259.0)
+        let d = z - r[5]
+        let in_x = std.f64.pow((HX + x * 0.86 - r[4]).abs() / r[1], r[6])
+        let in_z = std.f64.pow(d.abs() / (if d >= 0.0 { r[2] } else { r[3] }), r[6])
+        if in_x + in_z < 1.0 { top = std.f64.max(top, r[0]) }
+    }
+    std.f64.max(top, 0.030) + 0.0045
+}

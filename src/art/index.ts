@@ -1,15 +1,20 @@
 /**
  * Art department: characters, ball, goal, markers, pickups and the showcase scene.
  *
- * Everything is built in code from vertex-coloured low-poly geometry: no asset files.
+ * Everything is built in code from vertex-coloured low-poly geometry: no asset files. The
+ * characters come from a WebAssembly module written in Blood (body/), which loadArt() compiles.
  * Characters, the ball and pickups are cel shaded (cel.ts): anime figures in front of the
  * physically based surroundings. A character is one skinned mesh plus a blob shadow and a
  * ground ring (three draw calls), and on high quality an outline (a fourth).
  */
 import type { ArtApi, GameContext, ShowcaseScene } from '../core/contracts';
+import { loadBody } from './bodyLoader';
 import { createCharacterRig } from './character';
 import { createBallRig, createGoalGroup, createMarkerRig, createPickupRig } from './props';
 import { buildShowcaseScene } from './showcase';
+
+/** Gets the character builder ready. Wait for it before the first character is made. */
+export const loadArt = loadBody;
 
 export function createArt(ctx: GameContext): ArtApi {
   // Only the engine is read, and only for its quality setting (outlines, blob shadow

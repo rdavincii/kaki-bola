@@ -1,0 +1,147 @@
+/// A surface round a vertical axis: limbs, shirts, shoes and the head are all tubes.
+namespace body
+
+/// Cloth, muscle and features pushed out of a tube's plain shape.
+@derive(Copy)
+pub enum Fold { Plain, Face, Shirt, Sleeve, LongSleeve, Shorts, Trousers, Shoe }
+
+/// The nose, the lips, the sockets, the cheeks and the chin.
+priv fn features(at: V3) -> f64 {
+    let x = at.x / HS
+    let y = (at.y - CHIN) / HS
+    let front = smooth(at.z, 0.03, 0.09)
+    if front == 0.0 { return 0.0 }
+    // A small ridge that ends in a tip, steep underneath.
+    let dy = y - 0.079
+    let nose = 0.0175 * gauss(x, 0.0, 0.0125) * gauss(dy, 0.0, if dy > 0.0 { 0.026 } else { 0.0095 })
+    let socket = -0.0042 * gauss(x.abs(), 0.05, 0.027) * gauss(y, 0.131, 0.026)
+    let cheek = 0.0035 * gauss(x.abs(), 0.064, 0.026) * gauss(y, 0.080, 0.022)
+    let chin = 0.005 * gauss(x, 0.0, 0.022) * gauss(y, 0.014, 0.014)
+    let lips = 0.0028 * gauss(x, 0.0, 0.018) * (gauss(y, 0.054, 0.006) + 0.9 * gauss(y, 0.040, 0.007))
+    (nose + socket + cheek + chin + lips) * front * HS
+}
+
+/// Cloth that hangs from the shoulders and gathers at the waist, over a chest and shoulder blades.
+priv fn shirt(p: V3, th: f64) -> f64 {
+    let y = p.y
+    let gather = 0.0042 * gauss(y, 0.875, 0.055) * sin(y * 96.0 + 5.0 * sin(th) + 2.1 * cos(2.0 * th))
+    let side = 0.0032 * smooth(sin(th).abs(), 0.35, 0.95) * gauss(y, 1.06, 0.11) * sin(y * 62.0 + 7.0 * cos(th))
+    let form = if p.z > 0.0 {
+        0.0055 * gauss(p.x.abs(), 0.078, 0.05) * gauss(y, 1.215, 0.05)
+    } else if p.z < 0.0 {
+        0.0050 * gauss(p.x.abs(), 0.085, 0.05) * gauss(y, 1.235, 0.06) - 0.0040 * gauss(p.x, 0.0, 0.022) * gauss(y, 1.16, 0.12)
+    } else {
+        0.0
+    }
+    gather + side + form
+}
+
+pub fn features_at(p: V3) -> f64 { features(p) }
+
+/// Extra metres along the outward direction at a point of the plain shape.
+pub fn Fold.push(fold: Fold, p: V3, th: f64) -> f64 {
+    let y = p.y
+    match fold {
+        .Plain => 0.0
+        .Face => features(p)
+        .Shirt => shirt(p, th)
+        .Sleeve => 0.0030 * gauss(y, 1.215, 0.05) * sin(y * 105.0 + 4.0 * cos(th)) + 0.0022 * gauss(y, 1.16, 0.04) * sin(3.0 * th + 1.0)
+        .LongSleeve => 0.0048 * gauss(y, Y_ELBOW, 0.055) * sin(y * 118.0 + 4.5 * sin(th))
+            + 0.0042 * gauss(y, 0.865, 0.045) * sin(y * 130.0 + 3.5 * cos(th))
+            + 0.0030 * gauss(y, 1.215, 0.05) * sin(y * 105.0 + 4.0 * cos(th))
+        .Shorts => 0.0062 * smooth(y, 0.76, 0.54) * sin(4.0 * th + 0.8) + 0.0045 * gauss(y, 0.715, 0.05) * sin(y * 80.0 + 4.0 * cos(th))
+        .Trousers => 0.0062 * gauss(y, 0.135, 0.055) * sin(y * 105.0 + 3.2 * cos(th) + 1.2 * sin(2.0 * th))
+            + 0.0050 * gauss(y, 0.455, 0.06) * sin(y * 92.0 + 4.2 * cos(th))
+            + 0.0036 * gauss(y, 0.74, 0.06) * sin(y * 76.0 + 4.0 * cos(th))
+            + 0.0028 * gauss(cos(th), 1.0, 0.12) * smooth(y, 0.25, 0.4)
+        // The waist of a shoe: narrower in front of the heel, more so on the inside.
+        .Shoe => -0.0042 * gauss(p.z, 0.018, 0.035) * (if p.x < HX { 1.5 } else { 0.7 }) * smooth(y, 0.10, 0.06)
+    }
+}
+
+/// One ring of a tube: height, half width, front depth, back depth, centre x, centre z, roundness.
+/// Roundness 2 is an ellipse, higher is boxier.
+pub struct Tube {
+    s: Spline
+    fold: Fold
+    /// 1 when the keys run upwards, -1 when they run down.
+    pub up: f64
+}
+
+/// |v|^e with the sign of v.
+pub fn bow(v: f64, e: f64) -> f64 { std.f64.copysign(std.f64.pow(v.abs(), e), v) }
+
+pub fn Tube.new(keys: [[f64; 7]], fold: Fold) -> Tube {
+    let t: Vec<f64> = [0.0]
+    let v: Vec<f64> = []
+    for i in 0..keys.len() {
+        let k = keys[i]
+        if i > 0 {
+            let o = keys[i - 1]
+            t.push(t[i - 1] + std.f64.max(v3(k[0] - o[0], k[1] - o[1], k[2] - o[2]).length(), 0.0001))
+        }
+        for x in k { v.push(x) }
+    }
+    let up = if keys[keys.len() - 1][0] >= keys[0][0] { 1.0 } else { -1.0 }
+    Tube { s: Spline.new(move t, move v, 7), fold, up }
+}
+
+/// The number of the last key.
+pub fn Tube.last(t: Tube) -> f64 { (t.s.t.len() - 1).to_f64() }
+
+/// Place on the spline of a key level: 0 is the first key, 1 the second, fractions lie between.
+pub fn Tube.place(t: Tube, level: f64) -> f64 {
+    let l = std.f64.clamp(level, 0.0, t.last())
+    let i = std.num.min(l.to_u64(), t.s.t.len() - 2)
+    t.s.t[i] + (t.s.t[i + 1] - t.s.t[i]) * (l - i.to_f64())
+}
+
+pub fn Tube.ring(t: Tube, place: f64) -> [f64; 7] {
+    let s = t.s.spot(place)
+    let r: [f64; 7] = [0.0; 7]
+    for c in 0..7 { r[c] = t.s.take(s, c) }
+    r
+}
+
+/// Point without folds, at a key level and an angle from the front in radians.
+priv fn Tube.base(t: Tube, level: f64, th: f64) -> V3 {
+    let r = t.ring(t.place(level))
+    let e = 2.0 / r[6]
+    let c = cos(th)
+    v3(r[4] + r[1] * bow(sin(th), e), r[0], r[5] + (if c >= 0.0 { r[2] } else { r[3] }) * bow(c, e))
+}
+
+const STEP: f64 = 0.001
+
+priv fn Tube.out(t: Tube, round: V3, climb: V3) -> V3 { round.cross(climb).scale(t.up).unit() }
+
+priv fn Tube.base_normal(t: Tube, level: f64, th: f64) -> V3 {
+    let round = t.base(level, th + STEP).sub(t.base(level, th - STEP))
+    t.out(round, t.base(level + 0.02, th).sub(t.base(level - 0.02, th)))
+}
+
+pub fn Tube.point(t: Tube, level: f64, th: f64) -> V3 {
+    let p = t.base(level, th)
+    if t.fold is .Plain { return p }
+    let push = t.fold.push(p, th)
+    if push == 0.0 { return p }
+    p.add(t.base_normal(level, th).scale(push))
+}
+
+pub fn Tube.normal(t: Tube, level: f64, th: f64) -> V3 {
+    if t.fold is .Plain { return t.base_normal(level, th) }
+    let round = t.point(level, th + STEP).sub(t.point(level, th - STEP))
+    t.out(round, t.point(level + 0.02, th).sub(t.point(level - 0.02, th)))
+}
+
+test "a tube's normals look outwards whichever way its keys run" {
+    let a: [[f64; 7]; 2] = [[0.0, 0.1, 0.1, 0.1, 0.0, 0.0, 2.0], [1.0, 0.1, 0.1, 0.1, 0.0, 0.0, 2.0]]
+    let b: [[f64; 7]; 2] = [a[1], a[0]]
+    for keys in [a, b] {
+        let t = Tube.new(keys, .Plain)
+        for i in 0..12 {
+            let th = i.to_f64() * 0.5
+            assert t.normal(0.5, th).dot(v3(sin(th), 0.0, cos(th))) > 0.99
+        }
+    }
+}

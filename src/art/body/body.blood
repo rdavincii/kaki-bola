@@ -1,0 +1,148 @@
+/// Every piece of the character by name, and the three functions the game calls.
+namespace body
+
+/// Name, and whether the right side gets a mirrored copy.
+const PIECES: [(str, bool); 38] = [
+    ("head", false), ("eyes", false), ("lids", false), ("face", false), ("neck", false), ("arm", true), ("hand", true),
+    ("torso_kit", false), ("torso_casual", false), ("torso_coach", false), ("torso_elder", false),
+    ("collar_kit", false), ("collar_casual", false), ("collar_coach", false), ("collar_elder", false),
+    ("sleeve_short", true), ("sleeve_long", true), ("shorts", true), ("trousers_slim", true), ("trousers_wide", true),
+    ("knee", true), ("sock", true), ("boot", true), ("sandal", true),
+    ("cap", false), ("songkok", false), ("headband", false), ("glasses", false),
+    ("hair_short_low", false), ("hair_short_top", false), ("hair_fade_low", false), ("hair_fade_top", false),
+    ("hair_spiky_low", false), ("hair_spiky_top", false), ("hair_curly_low", false), ("hair_curly_top", false),
+    ("hair_long_low", false), ("hair_long_top", false),
+]
+
+priv fn style_of(name: str) -> Style {
+    if name.contains("short") { .Short }
+    else if name.contains("fade") { .Fade }
+    else if name.contains("spiky") { .Spiky }
+    else if name.contains("curly") { .Curly }
+    else { .Long }
+}
+
+/// Builds a piece. `far` is the light one for the distance.
+pub fn build(name: str, far: bool) -> Part {
+    match name {
+        "head" => head(Skull.new(), far)
+        "eyes" => eyes(Skull.new(), far)
+        "lids" => lids(Skull.new(), far)
+        "face" => face(Skull.new(), far)
+        "neck" => neck(far)
+        "arm" => arm(far)
+        "hand" => hand(far)
+        "torso_kit" => torso(.Kit, far)
+        "torso_casual" => torso(.Casual, far)
+        "torso_coach" => torso(.Coach, far)
+        "torso_elder" => torso(.Elder, far)
+        "collar_kit" => collar(.Kit, far)
+        "collar_casual" => collar(.Casual, far)
+        "collar_coach" => collar(.Coach, far)
+        "collar_elder" => collar(.Elder, far)
+        "sleeve_short" => sleeve(.Short, far)
+        "sleeve_long" => sleeve(.Long, far)
+        "shorts" => shorts(far)
+        "trousers_slim" => trousers(.Slim, far)
+        "trousers_wide" => trousers(.Wide, far)
+        "knee" => knee(far)
+        "sock" => sock(far)
+        "boot" => boot(far)
+        "sandal" => sandal(far)
+        "cap" => cap(Skull.new(), far)
+        "songkok" => songkok(far)
+        "headband" => headband(Skull.new(), far)
+        "glasses" => glasses(Skull.new(), far)
+        _ => hair(Skull.new(), style_of(name), if name.ends_with("_top") { .Top } else { .Low }, far)
+    }
+}
+
+/// What stands round a piece and darkens it. An arm swings, so it leaves no shade on the shirt
+/// and the other way round.
+priv fn around(name: str) -> Vec<str> {
+    let list: Vec<str> = match name {
+        "arm" | "sleeve_short" => ["arm", "sleeve_short"]
+        "hand" => ["hand"]
+        "sleeve_long" => ["sleeve_long", "hand"]
+        "cap" | "songkok" | "headband" => ["head", "neck", name.clone()]
+        "torso_casual" | "collar_casual" => ["head", "neck", "torso_casual", "collar_casual", "trousers_slim", "boot"]
+        "torso_coach" | "collar_coach" | "trousers_slim" => ["head", "neck", "torso_coach", "collar_coach", "trousers_slim", "boot"]
+        "torso_elder" | "collar_elder" | "trousers_wide" | "sandal" => ["head", "neck", "torso_elder", "collar_elder", "trousers_wide", "sandal"]
+        "torso_kit" | "collar_kit" | "shorts" | "knee" | "sock" | "boot" => ["head", "neck", "torso_kit", "collar_kit", "shorts", "knee", "sock", "boot"]
+        "hair_short_low" | "hair_short_top" => ["head", "neck", "hair_short_low", "hair_short_top"]
+        "hair_fade_low" | "hair_fade_top" => ["head", "neck", "hair_fade_low", "hair_fade_top"]
+        "hair_spiky_low" | "hair_spiky_top" => ["head", "neck", "hair_spiky_low", "hair_spiky_top"]
+        "hair_curly_low" | "hair_curly_top" => ["head", "neck", "hair_curly_low", "hair_curly_top"]
+        "hair_long_low" | "hair_long_top" => ["head", "neck", "hair_long_low", "hair_long_top"]
+        _ => ["head", "neck", "hair_short_low", "hair_short_top", "torso_kit", "collar_kit", "shorts", "knee", "sock", "boot"]
+    }
+    move list
+}
+
+priv fn mirrored(name: str) -> bool {
+    for p in PIECES { if p.0 == name { return p.1 } }
+    false
+}
+
+priv fn hand_over(bytes: [u8], mut out: [u8]) -> u32 {
+    if bytes.len() <= out.len() {
+        for i in 0..bytes.len() { out[i] = bytes[i] }
+    }
+    bytes.len().to_u32()
+}
+
+/// Writes four lines of text: the colour slots, the pieces (a star marks a mirrored one), the
+/// bones, and the joint heights with the sideways places of shoulder and hip in tenths of a
+/// millimetre. Returns the length.
+@export("body_names")
+pub fn body_names(mut out: [u8]) -> u32 {
+    let text = ""
+    for s in SLOTS { text.push("$s ") }
+    text.push("\n")
+    for p in PIECES { text.push(if p.1 { "${p.0}* " } else { "${p.0} " }) }
+    text.push("\n")
+    for b in BONES { text.push("$b ") }
+    text.push("\n")
+    for y in [Y_ANKLE, Y_KNEE, Y_HIP, Y_HIPS, Y_SPINE, Y_SHOULDER, Y_ELBOW, Y_NECK, CHIN + EYE_Y * HS, SX, HX] {
+        text.push("${(y * 10000.0).round().to_i64()} ")
+    }
+    hand_over(text, mut out)
+}
+
+/// Builds piece `id` and writes its packed form (see `Mesh.pack`). Returns the length, which is
+/// more than `out` holds when nothing was written. `level` 0 is the detailed one.
+@export("body_part")
+pub fn body_part(id: u32, level: u32, mut out: [u8]) -> u32 {
+    let part = build(PIECES[id.to_u64()].0, level > 0)
+    hand_over(Mesh.of(part).pack(part.wear).view_of(), mut out)
+}
+
+/// Writes the corner shade of piece `id`, one byte per vertex in the order of `body_part`.
+@export("body_shade")
+pub fn body_shade(id: u32, level: u32, mut out: [u8]) -> u32 {
+    let name = PIECES[id.to_u64()].0
+    let mesh = Mesh.of(build(name, level > 0))
+    // Flat things on the face carry no shade.
+    let flat = name == "eyes" || name == "lids" || name == "face" || name == "glasses"
+    let scene = Scene.new()
+    if !flat {
+        for other in around(name) { scene.add(build(other, level > 0), mirrored(other)) }
+    }
+    let bytes: Vec<u8> = []
+    for v in mesh.v {
+        let sky = scene.sky(v.p, if v.hull.dot(v.n) > 0.3 { v.hull } else { v.n })
+        bytes.push((255.0 * sky).round().to_u8())
+    }
+    hand_over(bytes, mut out)
+}
+
+test "every piece has triangles that reach no further than its vertices" {
+    for p in PIECES {
+        for far in [false, true] {
+            let mesh = Mesh.of(build(p.0, far))
+            assert mesh.index.len() > 0 && mesh.index.len() % 3 == 0
+            for i in mesh.index { assert i < mesh.v.len() }
+            assert mesh.v.len() < 1000
+        }
+    }
+}

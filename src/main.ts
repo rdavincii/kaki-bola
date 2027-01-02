@@ -26,7 +26,7 @@ import { defaultState, loadState, resetState, saveState } from './core/state';
 import { HAIR_COLORS, KIT_COLORS, SKIN_TONES } from './data/cast';
 import { FIXTURES } from './data/fixtures';
 
-import { createArt, createShowcaseScene } from './art';
+import { createArt, createShowcaseScene, loadArt } from './art';
 import { createAudio } from './audio';
 import { createMatchScene } from './match';
 import { createJuggleScene, createTargetsScene } from './minigames';
@@ -55,6 +55,7 @@ const DEFAULT_PROFILE: PlayerProfile = {
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
 async function boot(): Promise<void> {
+  const artReady = loadArt();
   const canvas = document.getElementById('game') as HTMLCanvasElement;
 
   const loaded = loadState();
@@ -255,6 +256,8 @@ async function boot(): Promise<void> {
     finishMinigame,
   } as unknown as GameContext;
   const wire = ctx as unknown as Record<string, unknown>;
+
+  await artReady;
 
   // Order matters only for construction; departments must not call each other until the game runs.
   wire.audio = createAudio(ctx);
